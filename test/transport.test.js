@@ -273,5 +273,10 @@ test('abort a streamed response through a SOCKS tunnel', deadline, async t => {
   assert.equal(new TextDecoder().decode((await reader.read()).value), 'first');
   ctrl.abort();
   await assert.rejects(reader.read(), { name: 'AbortError' });
+  try {
+    await reader.cancel();
+  } catch (error) {
+    assert.equal(error.name, 'AbortError');
+  }
   await disconnect;
 });
