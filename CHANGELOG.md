@@ -1,0 +1,91 @@
+# 更新日志 / Changelog
+
+本项目的重要变更记录在此文件中。版本遵循[语义化版本规范](https://semver.org/lang/zh-CN/)。本更新日志从 0.2.0 开始；更早的历史请参阅 Git 标签和提交记录。<br>
+All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org/). This changelog starts with 0.2.0; earlier history is available in the Git tags and commit log.
+
+## [0.3.0] - 2026-12-07
+
+### 新增 / Added
+
+- 为 Pi 内置的 `google` Provider 添加受管路由支持。<br>Added managed routing for Pi's built-in `google` provider.
+- 支持使用 `google-generative-ai` 协议的 `models.json` 自定义 Provider。<br>Added support for custom `models.json` providers using the `google-generative-ai` protocol.
+- 新增 Google Provider 路由和旧绑定的 CLI 与生命周期测试覆盖。<br>Added CLI and lifecycle coverage for Google provider routing and stale bindings.
+
+## [0.2.6] - 2026-12-02
+
+### 新增 / Added
+
+- 为 `models.json` 添加 JSONC 解析，支持注释、尾随逗号和 BOM。<br>Added JSONC parsing for `models.json`, including comments, trailing commas, and BOM handling.
+- 将过期协议防护扩展到直接模型注册表请求和会话启动早期。<br>Extended stale-protocol guards to direct model registry requests and early session startup.
+
+### 变更 / Changed
+
+- 增强配置锁，支持失效锁恢复，同时保留活跃写入者造成的冲突。<br>Hardened configuration locking with stale-lock recovery while preserving conflicts from active writers.
+- 在有效 Provider 注册之上组合受管 Provider，保留现有鉴权、模型和流行为。<br>Composed managed providers over the effective provider registration, preserving existing authentication, models, and stream behavior.
+- 为 Provider 激活或配置保存失败添加回滚。<br>Added rollback for provider activation or configuration-save failures.
+
+### 修复 / Fixed
+
+- 将取消传递到挂起的连接尝试，并在关闭时关闭挂起的模型流传输。<br>Propagated cancellation through pending connection attempts and closed pending model stream transports during shutdown.
+
+## [0.2.5] - 2026-12-02
+
+### 变更 / Changed
+
+- 当 **Pi 网络跟随当前模型 / Pi network follows active model** 开启时，保留 Codex 自动传输选择，允许使用 WebSocket 并回退到 SSE。<br>Preserved Codex automatic transport selection when Pi networking follows the active model, allowing WebSocket with SSE fallback.
+- 网络跟随关闭时，受管模型路由中的 Codex 继续使用 SSE。<br>Kept Codex on SSE for managed model routes when network following is disabled.
+
+## [0.2.4] - 2026-12-01
+
+### 修复 / Fixed
+
+- 在 `/reload` 期间注销扩展拥有的 Provider，使新的扩展实例可以正常注册它们。<br>Unregistered providers owned by the extension during `/reload` so a new extension instance can register them cleanly.
+- 在重新加载后释放已移除的模型绑定及其路由状态。<br>Released removed model bindings and their routing state across reloads.
+
+## [0.2.3] - 2026-12-01
+
+### 新增 / Added
+
+- 新增连接早期 socket 重置后的同路由重试，最多三次；重试必须在首次尝试后的五秒内启动。<br>Added up to three same-route connection retries after early socket resets, bounded to retry starts within five seconds of the first attempt.
+- 为挂起的连接尝试和 SOCKS 握手添加取消处理。<br>Added cancellation handling for pending connection attempts and SOCKS handshakes.
+
+### 变更 / Changed
+
+- 将重试限制在连接建立阶段，因此已经发送到目标的模型请求不会被自动重放。<br>Limited retries to connection setup so a model request already sent to the target is not automatically replayed.
+
+## [0.2.2] - 2026-12-01
+
+### 新增 / Added
+
+- 跨多轮对话复用模型代理连接，每个目标源最多四条连接，空闲连接最长保留 90 秒。<br>Reused model proxy connections across turns, with up to four connections per target origin and a 90-second idle keep-alive limit.
+- 添加 Codex SSE 流排空，以便在响应完成后释放连接。<br>Added Codex SSE stream draining to release connections after completed responses.
+
+### 变更 / Changed
+
+- 路由变更后，允许进行中的流在原有传输上完成，然后关闭退役的传输。<br>Allowed in-flight streams to finish on their previous transport after a route change, then closed the retired transport.
+- 当基于环境变量的路由无法继续解析时，关闭空闲的模型连接池。<br>Closed idle model connection pools when an environment-backed route could no longer be resolved.
+
+## [0.2.1] - 2026-12-01
+
+### 修复 / Fixed
+
+- 在 Pi `/reload` 以及会话启动早期的扩展请求中保留会话代理路由。<br>Preserved session proxy routing across Pi `/reload` and requests made by extensions early in session startup.
+- 当 Pi 替换默认 HTTP dispatcher 时保持路由生效，并在关闭时干净地恢复宿主网络。<br>Kept routing effective when Pi replaces its default HTTP dispatcher and restored host networking cleanly on shutdown.
+- 通过宿主扩展加载器解析 Pi 的扩展运行器，避免使用单独的开发 SDK 实例。<br>Resolved Pi's extension runner through the host extension loader to avoid using a separate development SDK instance.
+
+## [0.2.0] - 2026-12-01
+
+### 新增 / Added
+
+- 添加可选的 **Pi 网络跟随当前模型 / Pi network follows active model** 路由，默认关闭。<br>Added opt-in **Pi network follows active model** routing, disabled by default.
+- 将默认 `fetch`、Undici、WebSocket 和 Node.js `http` / `https` 流量路由到当前模型 Provider 的路由。<br>Routed default `fetch`, Undici, WebSocket, and Node.js `http` / `https` traffic through the active model provider's route.
+- 切换模型或更新绑定后，将路由变更应用于新请求，同时保留回环连接和显式配置的客户端。<br>Applied route changes to new requests after model switches or binding updates, while preserving loopback connections and explicitly configured clients.
+
+[0.3.0]: https://github.com/Zllf/pi-provider-proxy/compare/v0.2.6...v0.3.0
+[0.2.6]: https://github.com/Zllf/pi-provider-proxy/compare/v0.2.5...v0.2.6
+[0.2.5]: https://github.com/Zllf/pi-provider-proxy/compare/v0.2.4...v0.2.5
+[0.2.4]: https://github.com/Zllf/pi-provider-proxy/compare/v0.2.3...v0.2.4
+[0.2.3]: https://github.com/Zllf/pi-provider-proxy/compare/v0.2.2...v0.2.3
+[0.2.2]: https://github.com/Zllf/pi-provider-proxy/compare/v0.2.1...v0.2.2
+[0.2.1]: https://github.com/Zllf/pi-provider-proxy/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/Zllf/pi-provider-proxy/releases/tag/v0.2.0

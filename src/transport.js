@@ -68,6 +68,35 @@ export async function openSocks(options, signal) {
   }
 }
 
+function secureSocket(tlsConnect, options, socket, signal) {
+  return new Promise((resolve, reject) => {
+    let secured;
+    let settled = false;
+    let abort;
+    const finish = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      abort?.[Symbol.dispose]();
+      callback(value);
+    };
+    if (signal) {
+      abort = addAbortListener(signal, () => {
+        socket.destroy();
+        secured?.destroy();
+        finish(reject, signal.reason);
+      });
+    }
+    try {
+      secured = tlsConnect({ ...options, httpSocket: socket }, (error, connected) => {
+        if (error) finish(reject, error);
+        else finish(resolve, connected);
+      });
+    } catch (error) {
+      finish(reject, error);
+    }
+  });
+}
+
 function directConnector() {
   const tlsConnect = buildConnector({ rejectUnauthorized: true });
   return (options, callback) => {
@@ -83,9 +112,7 @@ function directConnector() {
         await once(socket, 'connect', { signal });
         socket.setNoDelay(true);
         if (options.protocol !== 'https:') return socket;
-        return await new Promise((resolve, reject) => {
-          tlsConnect({ ...options, httpSocket: socket }, (error, secured) => error ? reject(error) : resolve(secured));
-        });
+        return await secureSocket(tlsConnect, options, socket, signal);
       } catch (error) {
         socket.destroy();
         signal?.throwIfAborted();
@@ -128,8 +155,7 @@ function socksConnector(url) {
     if (options.protocol !== 'https:') return socket;
     try {
       // Use the original hostname for SNI and certificate checks after local DNS resolution.
-      return await new Promise((resolve, reject) => tlsConnect({ ...options, httpSocket: socket },
-        (error, secured) => error ? reject(error) : resolve(secured)));
+      return await secureSocket(tlsConnect, options, socket, options.signal);
     } catch (error) { socket.destroy(); throw error; }
   }
 
@@ -197,7 +223,7 @@ export function createTransport(route, { retrySocksHandshake = false, modelPool 
       if (request.headers.has('proxy-authorization')) {
         throw new TypeError('Set proxy credentials on the proxy URL.');
       }
-      return dispatchFetch(request, { dispatcher });
+      return dispatchFetch(request, { dispatcher, signal: request.signal });
     },
     close() {
       return closing ??= dispatcher.destroy();

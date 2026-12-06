@@ -1,44 +1,323 @@
 # pi-provider-proxy
 
-用 `/proxy` 为 Pi 的每个模型服务商单独设置 HTTP、HTTPS 或 SOCKS5 代理。例如，让 ChatGPT 订阅账号走 SOCKS5，保留本地 Ollama 直连。菜单自动跟随设备语言，支持中文和英文。
+[English](#english) · [更新记录](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md)
 
-## 安装与更新
+为 Pi 的每个模型服务商分别配置 HTTP、HTTPS 或 SOCKS5 代理。例如，让 ChatGPT 订阅账号走 SOCKS5，同时让本地 Ollama 直连。`/proxy` 菜单会跟随设备语言显示中文或英文。
+
+## 环境要求
+
+- Node.js 22.19.0 或更高版本。
+- Pi；当前版本已在 Pi 1.8.0 上验证。
+
+## 安装与升级
+
+从 npm 安装：
 
 ```sh
 pi install npm:@zllf/pi-provider-proxy
 ```
 
-已通过 npm 安装的用户可以单独更新此扩展。
+升级已安装的扩展：
 
 ```sh
 pi update npm:@zllf/pi-provider-proxy
 ```
 
-在已打开的 Pi 会话中运行 `/reload`，然后输入 `/proxy`。也可以用 `pi install git:github.com/Zllf/pi-provider-proxy@v0.2.6` 固定 GitHub 版本。要求 Node.js 22.19 或更高版本，已在 Pi 1.7.0 验证。
+也可以固定到 GitHub 发布标签，例如当前 0.3.0 版本：
 
-## 配置代理
+```sh
+pi install git:github.com/Zllf/pi-provider-proxy@v0.3.0
+```
 
-1. 在 `/proxy` 中选择「共享代理配置」→「添加配置」，起个简称，再粘贴完整地址，例如 `socks5://127.0.0.1:1080`。`socks5` 在本机解析目标域名，`socks5h` 由代理解析。
-2. 在「选择服务商」中选中目标，再用「更改服务商路由」选择代理、直连或继承 Pi 设置。修改从下一次请求生效。
-3. 如果希望额度查询、自动命名等扩展也走当前模型的出口，在 `/proxy` 打开「Pi 网络跟随当前模型」。切换模型或更改绑定时，新请求立即使用新的出口。开关默认关闭。
-4. 用「测试路由」检查能否连到服务商。收到 `401` 表示已收到目标站点的响应，账号权限可通过实际对话验证。
+安装或升级后，在已打开的 Pi 会话中执行 `/reload`，再输入 `/proxy`。
 
-同一 Pi 会话内，同一服务商的多轮模型请求会复用代理连接。每个目标站点最多并发使用 4 条连接，空闲连接最长保留 90 秒，实际时长取决于上游。换代理后，新请求使用新路由，已开始的回答继续走原连接。SOCKS5 建连时限为 20 秒，调用方可以设置更短的请求期限。
+## 使用 `/proxy` 配置
 
-扩展接管的连接在请求发出前遇到重置时，会在同一路由上静默补试，最多 3 次。补试在首次建连后的 5 秒内启动，耗尽后按原有方式报告最后一次错误。调用方发起的新请求有自己的补试次数。
+1. 打开「共享代理配置」→「添加配置」，输入一个便于识别的简称，再粘贴完整代理地址，或选择保存该地址的环境变量。
+2. 返回主菜单，在「选择服务商」中选中目标，然后打开「更改服务商路由」：
+   - **继承（Pi 默认设置）**：不为该服务商绑定路由，沿用 Pi 原有网络行为。
+   - **直连（绕过代理）**：绕过 Pi 的环境代理设置，直接连接目标。
+   - **某个共享代理配置**：通过该配置连接目标。
+3. 修改从下一次请求生效；已经开始的回答继续使用原路由直至结束。
+4. 使用「测试路由」向服务商端点发送 `HEAD` 请求。`401` 或 `403` 表示已收到目标站点响应，不代表账号已通过鉴权；`407` 只表示代理要求认证，尚未验证目标站点。
 
-**带密码的代理**可以直接粘贴 `socks5://用户名:密码@主机:端口`。输入时显示星号，完整地址以明文保存在 `~/.pi/agent/provider-proxy.json`，macOS 和 Linux 文件权限为 `0600`。也可以用 `$NAME` 引用保存完整地址的环境变量。
+共享配置可以被多个服务商复用。正在使用的配置必须先解除绑定才能删除。若另一个 Pi 会话修改了配置，当前会话会要求执行 `/reload`，避免覆盖其他会话的修改。
 
-## 支持范围
+## 代理协议
 
-- **模型对话**支持 `openai-codex`、`openai`、`anthropic`、`google`、`deepseek` 和 `openrouter`。`models.json` 自定义服务商可使用 `openai-completions`、`openai-responses`、`anthropic-messages` 或 `google-generative-ai`，同一服务商下的模型须使用同一种协议。
-- **ChatGPT 订阅**选择 `openai-codex`，即可复用 `/login` 的已有凭据。指定路由后，对话会优先使用 Codex WebSocket，并在需要时回退到 SSE。开启「Pi 网络跟随当前模型」后，WebSocket 和 SSE 都走当前 Provider 的代理。Pi 端登录换票和令牌续期也走该路由。浏览器授权页面使用浏览器的网络设置。
-- **Pi 网络跟随当前模型**覆盖会话中使用默认 `fetch`、Undici、WebSocket 和 Node `http` / `https` 客户端的请求。当前模型选择「继承」或关闭开关时，恢复 Pi 原有网络设置。回环地址沿用原有连接方式，适用于本地 Ollama 和 OAuth 回调。显式指定连接代理的客户端、独立进程（如 `git`、`npm`、`curl`）和系统浏览器使用各自的网络设置。
+代理地址只包含协议、可选凭据、主机和可选端口；除末尾可选的 `/` 外，不接受路径、查询参数或片段。
 
-## 本地开发
+| 协议 | 行为 |
+| --- | --- |
+| `http://host:port` | 通过 HTTP 代理的 `CONNECT` 隧道访问目标。 |
+| `https://host:port` | 先使用 TLS 连接代理，再建立 `CONNECT` 隧道。 |
+| `socks5://host:port` | 使用 SOCKS5；目标域名在本机解析。 |
+| `socks5h://host:port` | 使用 SOCKS5；目标域名交给代理解析。 |
+
+HTTPS 代理和 HTTPS 目标均验证 TLS 证书。显式选择的代理不会应用 `NO_PROXY`；「直连」则会绕过环境代理。带用户名或密码的地址示例：
+
+```text
+socks5h://user:password@127.0.0.1:1080
+```
+
+URL 用户信息中的特殊字符应按 URL 规则编码，例如将密码中的 `@` 写成 `%40`。
+
+## 支持的 Provider
+
+### Pi 内置 Provider
+
+- `openai-codex`
+- `openai`
+- `anthropic`
+- `google`
+- `deepseek`
+- `openrouter`
+
+### `models.json` 自定义 Provider
+
+自定义 Provider 的全部模型必须使用同一种以下协议，且不能定义自己的 OAuth：
+
+- `openai-completions`
+- `openai-responses`
+- `anthropic-messages`
+- `google-generative-ai`
+
+修改 Provider 的协议后应执行 `/reload`。为避免请求使用错误协议，扩展会拦截协议已经变化但仍保留旧绑定的 Provider；恢复原协议并重新加载，或在 `/proxy` 中选择「继承」解除绑定。
+
+### ChatGPT 订阅 / Codex
+
+选择 `openai-codex` 可复用 Pi `/login` 保存的订阅凭据。绑定路由后：
+
+- 未开启网络跟随时，Codex 使用 SSE。
+- 开启「Pi 网络跟随当前模型」后，Codex 保留自动传输选择，优先使用 WebSocket，并在需要时回退到 SSE；两种传输都走当前 Provider 的路由。
+- Pi 进程内的登录换票和令牌续期也走该 Provider 的路由。
+- 系统浏览器中的授权页面仍使用浏览器自己的网络设置。
+
+## Pi 网络跟随当前模型
+
+该开关**默认关闭**。关闭时，Provider 绑定用于模型请求以及上述 Codex 登录和续期，但不会改变其他同进程请求的默认网络路径。如果希望额度查询、自动命名等扩展请求也使用当前模型的出口，可在 `/proxy` 中开启「Pi 网络跟随当前模型」。
+
+开启后，以下使用进程默认网络设置的请求会跟随当前 Provider 的路由：
+
+- 默认 `fetch`，包括在开启前已保存的 `fetch` 引用；
+- Undici 的默认请求与 WebSocket；
+- Node.js `http` / `https` 默认客户端。
+
+切换模型或更改绑定时，新请求使用新出口。当前 Provider 选择「继承」或关闭开关后，恢复 Pi 原有网络设置。
+
+以下流量不被改写：
+
+- 回环地址（如 `localhost`、`127.0.0.1` 和 `::1`），它们继续使用原有连接方式，适用于本地 Ollama 和 OAuth 回调；
+- 显式指定 dispatcher、agent 或代理的客户端；
+- `git`、`npm`、`curl` 等独立子进程；
+- 系统浏览器。
+
+> 回环地址豁免只适用于“网络跟随”接管的会话请求。Provider 自身的模型请求仍严格使用该 Provider 选择的路由；本地服务需要直连时，请为其选择「直连」。
+
+## 密码与环境变量
+
+可以直接在代理 URL 中输入用户名和密码。输入框只显示星号，但**完整 URL 会以明文保存**在：
+
+```text
+~/.pi/agent/provider-proxy.json
+```
+
+在 macOS 和 Linux 上，扩展以 `0600` 权限写入配置文件。不要把该文件提交到仓库、粘贴到 issue 或发送给他人。
+
+也可以保存 `$NAME` 形式的环境变量引用，而不是直接保存 URL：
+
+```sh
+export MY_PROXY='socks5h://user:password@proxy.example:1080'
+```
+
+然后在「添加配置」中选择环境变量来源，并选择或输入 `MY_PROXY`。配置文件中只保存 `$MY_PROXY`。环境变量必须存在于 Pi 进程的环境中，其值必须是完整的受支持代理 URL；变量未设置或为空时，使用该路由的请求会报错。请在定义了该变量的环境中启动 Pi；在另一个 shell 中修改导出值不会更新已经运行的 Pi 进程，需要从更新后的环境重启 Pi。
+
+环境变量并非加密存储：进程环境、shell 历史和启动脚本也可能暴露秘密。请按本机的安全实践管理它们。
+
+## 连接行为
+
+- 同一 Pi 会话内，同一 Provider 的多轮模型请求会复用连接。每个目标站点最多并发使用 4 条连接，空闲连接最长保留 90 秒，实际时长取决于上游。
+- 更换路由后，新请求使用新连接；已开始的流继续使用旧连接，结束后旧连接会被关闭。
+- SOCKS5 建连时限为 20 秒，调用方可以设置更短的请求期限。
+- 扩展接管的连接在请求发出前遇到重置时，会在同一路由上最多补试 3 次；补试须在首次建连后的 5 秒内启动。请求已经发出后不会因响应重置而自动重放。
+
+## 本地开发与测试
 
 ```sh
 npm ci
 npm test
 pi -e .
 ```
+
+`pi -e .` 从当前目录加载扩展，无需先构建。修改后在 Pi 中执行 `/reload`。
+
+测试使用 Node.js 内置测试运行器和本地夹具服务器，覆盖配置、菜单、代理传输、连接池、OAuth、网络跟随、Provider 注册以及 Pi CLI/TUI 集成。运行单个测试文件：
+
+```sh
+node --test test/config.test.js
+```
+
+部分 TUI 测试需要 Python 3 和 POSIX PTY；在不支持的平台上会跳过。测试不需要真实 Provider 账号或外部代理。贡献代码前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+---
+
+## English
+
+[中文](#pi-provider-proxy) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+
+Configure separate HTTP, HTTPS, or SOCKS5 routes for each Pi model provider. For example, send a ChatGPT subscription through SOCKS5 while keeping local Ollama direct. The `/proxy` menu follows the device language and supports English and Chinese.
+
+### Requirements
+
+- Node.js 22.19.0 or newer.
+- Pi; the current release has been verified with Pi 1.8.0.
+
+### Install and upgrade
+
+Install from npm:
+
+```sh
+pi install npm:@zllf/pi-provider-proxy
+```
+
+Upgrade an existing installation:
+
+```sh
+pi update npm:@zllf/pi-provider-proxy
+```
+
+You can also pin a GitHub release tag, for example the current 0.3.0 release:
+
+```sh
+pi install git:github.com/Zllf/pi-provider-proxy@v0.3.0
+```
+
+After installing or upgrading, run `/reload` in an open Pi session, then enter `/proxy`.
+
+### Configure with `/proxy`
+
+1. Open **Shared proxy profiles** → **Add profile**, enter a memorable label, then paste a complete proxy URL or choose an environment variable containing one.
+2. Return to the main menu, use **Select provider**, then open **Change provider route**:
+   - **Inherit (Pi default)**: remove the provider binding and keep Pi's existing network behavior.
+   - **Direct (bypass proxy)**: connect directly, bypassing Pi's environment proxy settings.
+   - **A shared profile**: connect through that proxy profile.
+3. Changes apply to the next request. Responses already in progress keep their original route until they finish.
+4. Use **Test route** to send a `HEAD` request to the provider endpoint. `401` or `403` proves that the target returned a response, not that account authentication succeeded. `407` only means that the proxy requested authentication; target connectivity remains unverified.
+
+A shared profile can serve multiple providers. Unbind a profile before deleting it. If another Pi session changes the settings, the current session asks for `/reload` rather than overwriting the other session's changes.
+
+### Proxy protocols
+
+Proxy URLs contain a scheme, optional credentials, a host, and an optional port. Paths other than an optional trailing `/`, query strings, and fragments are not accepted.
+
+| Scheme | Behavior |
+| --- | --- |
+| `http://host:port` | Reach the target through an HTTP proxy `CONNECT` tunnel. |
+| `https://host:port` | Establish TLS to the proxy, then create a `CONNECT` tunnel. |
+| `socks5://host:port` | Use SOCKS5 and resolve target hostnames locally. |
+| `socks5h://host:port` | Use SOCKS5 and let the proxy resolve target hostnames. |
+
+TLS certificates are verified for both HTTPS proxies and HTTPS targets. Explicit proxy routes do not apply `NO_PROXY`; **Direct** bypasses environment proxies. A URL with credentials looks like:
+
+```text
+socks5h://user:password@127.0.0.1:1080
+```
+
+Percent-encode special characters in URL user information; for example, encode `@` in a password as `%40`.
+
+### Supported providers
+
+#### Built-in Pi providers
+
+- `openai-codex`
+- `openai`
+- `anthropic`
+- `google`
+- `deepseek`
+- `openrouter`
+
+#### Custom providers in `models.json`
+
+Every model in a custom provider must use one shared protocol from this list, and the provider must not define its own OAuth:
+
+- `openai-completions`
+- `openai-responses`
+- `anthropic-messages`
+- `google-generative-ai`
+
+Run `/reload` after changing a provider protocol. To prevent requests from using the wrong protocol, the extension blocks a provider whose protocol changed while an old binding remains. Restore the protocol and reload, or select **Inherit** in `/proxy` to release the binding.
+
+#### ChatGPT subscriptions / Codex
+
+Select `openai-codex` to reuse the subscription credentials saved by Pi `/login`. With a managed route:
+
+- Codex uses SSE while network following is off.
+- With **Pi network follows active model** enabled, Codex keeps automatic transport selection, preferring WebSocket and falling back to SSE when needed. Both transports use the current provider route.
+- Login token exchange and token refresh inside the Pi process also use that provider route.
+- Authorization pages in the system browser still use the browser's own network settings.
+
+### Pi network follows active model
+
+This option is **off by default**. While off, provider bindings cover model requests and the Codex login and refresh operations described above, but do not change the default network path for other same-process requests. Enable **Pi network follows active model** in `/proxy` when extension requests such as quota checks or automatic naming should also use the active model's egress route.
+
+When enabled, requests using process defaults follow the active provider route:
+
+- default `fetch`, including `fetch` references captured before the option was enabled;
+- Undici default requests and WebSocket;
+- Node.js `http` / `https` default clients.
+
+New requests use the new route after a model switch or binding change. Selecting **Inherit** for the active provider or turning the option off restores Pi's original network settings.
+
+The following traffic is not rewritten:
+
+- loopback destinations such as `localhost`, `127.0.0.1`, and `::1`, which retain their original connection behavior for local Ollama and OAuth callbacks;
+- clients that explicitly select a dispatcher, agent, or proxy;
+- separate child processes such as `git`, `npm`, and `curl`;
+- the system browser.
+
+> The loopback exemption applies only to session requests intercepted by network following. A provider's own model requests strictly use its selected route; select **Direct** for a local provider that must not use a proxy.
+
+### Passwords and environment variables
+
+You can enter a username and password directly in the proxy URL. The input field displays masks, but **the complete URL is stored in plain text** at:
+
+```text
+~/.pi/agent/provider-proxy.json
+```
+
+On macOS and Linux, the extension writes the configuration file with mode `0600`. Never commit this file, paste it into an issue, or send it to another person.
+
+Alternatively, store a `$NAME` environment-variable reference instead of the URL itself:
+
+```sh
+export MY_PROXY='socks5h://user:password@proxy.example:1080'
+```
+
+When adding a profile, choose the environment-variable source, then select or enter `MY_PROXY`. Only `$MY_PROXY` is saved in the configuration file. The variable must exist in the Pi process environment and contain a complete supported proxy URL. Requests using the route fail if the variable is unset or empty. Start Pi from an environment that defines it. Changing an exported value in another shell does not update an already-running Pi process; restart Pi from the updated environment instead.
+
+Environment variables are not encrypted storage: process environments, shell history, and startup scripts can also expose secrets. Manage them according to your local security practices.
+
+### Connection behavior
+
+- Model requests for the same provider reuse connections within a Pi session. Each target origin uses at most 4 concurrent connections, and idle connections are retained for up to 90 seconds, subject to upstream behavior.
+- After a route change, new requests use new connections. Existing streams finish on their old connections, which are then closed.
+- The SOCKS5 connection timeout is 20 seconds; callers can impose shorter request deadlines.
+- If a managed connection resets before the request is sent, the extension retries on the same route at most 3 times, starting retries within 5 seconds of the first connection attempt. A request is not automatically replayed after it has been sent.
+
+### Local development and tests
+
+```sh
+npm ci
+npm test
+pi -e .
+```
+
+`pi -e .` loads the extension from the checkout; no build step is required. Run `/reload` in Pi after making changes.
+
+Tests use Node's built-in test runner and local fixture servers. They cover configuration, menus, proxy transports, connection pooling, OAuth, network following, provider registration, and Pi CLI/TUI integration. Run one test file with:
+
+```sh
+node --test test/config.test.js
+```
+
+Some TUI tests require Python 3 and a POSIX PTY and are skipped on unsupported platforms. Tests do not require real provider accounts or external proxies. Read [CONTRIBUTING.md](CONTRIBUTING.md) before contributing code.
