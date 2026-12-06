@@ -1,6 +1,5 @@
-import { Dispatcher } from 'undici';
-import WrapHandler from 'undici/lib/handler/wrap-handler.js';
-import UnwrapHandler from 'undici/lib/handler/unwrap-handler.js';
+import { Dispatcher, Dispatcher1Wrapper } from 'undici';
+import { unwrapHandler } from './dispatcher-compat.js';
 import { isLoopbackHost } from './local-target.js';
 import { createRouteDispatcher } from './transport.js';
 
@@ -18,8 +17,8 @@ function rejectDispatch(handler, error) {
 
 function dispatchRoute(route, options, handler) {
   if (route.error) return rejectDispatch(handler, route.error);
-  // Our pinned 7.30 dispatcher accepts both legacy and modern handlers.
-  return route.dispatcher.dispatch(options, handler);
+  // Native fetch and npm Undici can use different handler ABIs.
+  return route.dispatcher.dispatch(options, Dispatcher1Wrapper.wrapHandler(handler));
 }
 
 class SessionDispatcher extends Dispatcher {
@@ -83,12 +82,12 @@ function install(state) {
   try {
     for (const key of [legacy, modern]) {
       // Node 22's bundled Undici may have initialized only the legacy slot.
-      // Use the pinned ABI adapters when delegating across the slot boundary.
+      // Adapt handlers when delegating across the slot boundary.
       const other = key === legacy ? modern : legacy;
       const originalKey = previous[key] ? key : other;
       const original = previous[originalKey];
       if (typeof original?.dispatch !== 'function') throw new Error('No default Undici dispatcher is available.');
-      const adapt = originalKey === modern ? WrapHandler.wrap : UnwrapHandler.unwrap;
+      const adapt = originalKey === modern ? Dispatcher1Wrapper.wrapHandler : unwrapHandler;
       const installed = new SessionDispatcher(original, adapt, state);
       const descriptor = Object.getOwnPropertyDescriptor(globalThis, key);
       Object.defineProperty(globalThis, key, descriptor ? { value: installed } : {

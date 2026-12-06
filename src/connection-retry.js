@@ -16,7 +16,8 @@ export async function retryConnection(connect, { signal, active = () => true, re
     catch (error) {
       signal?.throwIfAborted();
       const wait = retryDelays[attempt];
-      const earlyReset = resetCodes.has(error.code) && performance.now() - start + wait <= resetWindowMs;
+      const reset = resetCodes.has(error.code) || resetCodes.has(error.cause?.code);
+      const earlyReset = reset && performance.now() - start + wait <= resetWindowMs;
       const oauthTimeout = attempt === 0 && retrySocksTimeout && error.code === 'SOCKS_TIMEOUT';
       if (wait === undefined || !active() || (!earlyReset && !oauthTimeout)) throw error;
       try { await delay(wait, undefined, { signal }); }

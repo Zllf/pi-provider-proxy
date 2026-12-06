@@ -152,7 +152,7 @@ test('proxy failure and unresolved routes block remote dispatch and preserve loo
   await assert.rejects(npmUndici.request(dst.url), error => error === blocked);
   await assert.rejects(socketMessage(NativeWebSocket, dst.url));
   const independentProxy = await connectProxy(t, dst.port);
-  const explicit = new npmUndici.ProxyAgent(route(independentProxy.port));
+  const explicit = new npmUndici.ProxyAgent({ uri: route(independentProxy.port), proxyTunnel: true });
   t.after(() => explicit.close());
   assert.equal(await text(npmUndici.fetch(dst.url, { dispatcher: explicit })), 'fixture');
   assert.equal(independentProxy.requests.length, 1);
@@ -187,9 +187,9 @@ test('direct connects to a local non-loopback interface, bypassing the previous 
   server.listen(0, address);
   await once(server, 'listening');
   t.after(() => { server.close(); server.closeAllConnections(); });
-  const original = globalThis[slots[0]];
-  globalThis[slots[0]] = { dispatch() { throw new Error('previous default'); } };
-  t.after(() => { globalThis[slots[0]] = original; });
+  const original = globalThis[slots[1]];
+  globalThis[slots[1]] = { dispatch() { throw new Error('previous default'); } };
+  t.after(() => { globalThis[slots[1]] = original; });
   const session = network(t);
   const url = `http://${address}:${server.address().port}`;
   session.set('direct');
@@ -209,7 +209,7 @@ test('a missing modern slot delegates loopback to the legacy ABI and restores it
   globalThis[v1] = {
     dispatch(options, handler) {
       assert.equal(typeof handler.onHeaders, 'function');
-      return legacyAgent.dispatch(options, handler);
+      return legacyAgent.dispatch(options, npmUndici.Dispatcher1Wrapper.wrapHandler(handler));
     },
   };
   const session = createSessionNetwork();

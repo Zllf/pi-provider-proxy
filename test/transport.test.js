@@ -160,7 +160,7 @@ test('an exhausted HTTP CONNECT returns Undici’s original error without intern
   const via = transport(t, `http://127.0.0.1:${proxy.port}`);
   await assert.rejects(via.fetch('http://provider.invalid/v1', { signal: AbortSignal.timeout(3500) }), error => {
     assert.equal(error.message, 'fetch failed');
-    assert.equal(error.cause?.code, 'UND_ERR_SOCKET');
+    assert.equal(error.cause?.code, 'UND_ERR_PRX_CONN');
     return true;
   });
   assert.equal(proxy.requests.length, 4);
