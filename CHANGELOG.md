@@ -3,7 +3,7 @@
 本项目的重要变更记录在此文件中。版本遵循[语义化版本规范](https://semver.org/lang/zh-CN/)。本更新日志从 0.2.0 开始；更早的历史请参阅 Git 标签和提交记录。<br>
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org/). This changelog starts with 0.2.0; earlier history is available in the Git tags and commit log.
 
-## 未发布 / Unreleased
+## [0.3.1] - 2026-12-12
 
 ### 修复 / Fixed
 
@@ -89,6 +89,7 @@ All notable changes to this project are documented here. Versions follow [Semant
 - 将默认 `fetch`、Undici、WebSocket 和 Node.js `http` / `https` 流量路由到当前模型 Provider 的路由。<br>Routed default `fetch`, Undici, WebSocket, and Node.js `http` / `https` traffic through the active model provider's route.
 - 切换模型或更新绑定后，将路由变更应用于新请求，同时保留回环连接和显式配置的客户端。<br>Applied route changes to new requests after model switches or binding updates, while preserving loopback connections and explicitly configured clients.
 
+[0.3.1]: https://github.com/Zllf/pi-provider-proxy/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Zllf/pi-provider-proxy/compare/v0.2.6...v0.3.0
 [0.2.6]: https://github.com/Zllf/pi-provider-proxy/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/Zllf/pi-provider-proxy/compare/v0.2.4...v0.2.5
