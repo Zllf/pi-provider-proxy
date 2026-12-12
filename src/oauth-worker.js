@@ -7,10 +7,10 @@ import { createTransport } from './transport.js';
 import { deviceLanguage } from './i18n.js';
 import { oauthDiagnostics } from './oauth-diagnostics.js';
 
-const diagnostics = oauthDiagnostics(workerData.operation, deviceLanguage());
+const diagnostics = oauthDiagnostics(workerData.operation, deviceLanguage(), workerData.providerId);
 
-const providerSpecifier = '@earendil-works/pi-ai/providers/openai-codex';
-const missingPeer = 'Scoped Codex OAuth requires a physical @earendil-works/pi-ai installation accessible from the extension or the Pi CLI';
+const providerSpecifier = '@earendil-works/pi-ai/providers/all';
+const missingPeer = 'Scoped provider OAuth requires a physical @earendil-works/pi-ai installation accessible from the extension or the Pi CLI';
 
 function resolveProvider(hostEntry) {
   try {
@@ -50,18 +50,24 @@ async function prompt({ signal: promptSignal, ...prompt }) {
 }
 
 async function run() {
-  const { operation, route, input, signal } = workerData;
-  const { openaiCodexProvider } = await import(resolveProvider(workerData.hostEntry));
+  const { operation, providerId, route, input, signal } = workerData;
+  const { builtinProviders } = await import(resolveProvider(workerData.hostEntry));
+  const provider = builtinProviders().find(candidate => candidate.id === providerId);
+  const oauth = provider?.auth.oauth;
+  if (!oauth) throw new Error(`Provider ${providerId} does not expose OAuth.`);
   const transport = createTransport(route, { retrySocksHandshake: true });
   try {
-    // Pi 1.7.0's Codex OAuth uses global fetch for every token/device request.
-    // This worker is private to the operation, including its global object.
+    // The worker is private to the operation, including its global object.
     globalThis.fetch = diagnostics.observe(transport.fetch);
-    const oauth = openaiCodexProvider().auth.oauth;
     diagnostics.setStage(operation === 'refresh' ? 'refresh' : 'method');
     if (operation === 'refresh') return await oauth.refresh(input, signal);
     const notify = event => parentPort.postMessage({ type: 'notify', event });
-    return await oauth.login({ prompt, notify, signal }, input);
+    const loginInput = input?.loginOptions ?? {};
+    const options = {
+      agentName: loginInput.agentName,
+      ...(loginInput.deviceId ? { getDeviceId: () => loginInput.deviceId } : {}),
+    };
+    return await oauth.login({ prompt, notify, signal }, options);
   } finally {
     await transport.close();
   }

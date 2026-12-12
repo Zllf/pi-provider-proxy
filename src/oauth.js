@@ -16,11 +16,11 @@ async function answerPrompt(interaction, { prompt, reply }, operationSignal) {
   }
 }
 
-async function runScoped(operation, route, input, signal, interaction) {
+async function runScoped(operation, providerId, route, input, signal, interaction) {
   signal?.throwIfAborted();
   const scope = transferableAbortController();
   const worker = new Worker(new URL('./oauth-worker.js', import.meta.url), {
-    workerData: { operation, route, input, signal: scope.signal, hostEntry: process.argv[1] },
+    workerData: { operation, providerId, route, input, signal: scope.signal, hostEntry: process.argv[1] },
     transferList: [scope.signal],
     execArgv: [],
   });
@@ -34,7 +34,7 @@ async function runScoped(operation, route, input, signal, interaction) {
       };
       signal?.addEventListener('abort', onAbort, { once: true });
       worker.once('error', reject);
-      worker.once('exit', code => reject(new Error(`Codex OAuth worker exited before completion (${code})`)));
+      worker.once('exit', code => reject(new Error(`${providerId} OAuth worker exited before completion (${code})`)));
       worker.on('message', message => {
         if (scope.signal.aborted) return;
         switch (message.type) {
@@ -57,8 +57,16 @@ async function runScoped(operation, route, input, signal, interaction) {
   }
 }
 
-/** Wrap a native Codex ProviderAuth. Resolve the route once per login or refresh. */
-export function wrapCodexAuth(auth, getRoute) {
+function loginOptions(providerId, options) {
+  const result = { agentName: options?.agentName };
+  // OpenAI's ChatGPT OAuth requires an installation ID callback. Functions cannot
+  // cross the worker boundary, so resolve the stable value before starting it.
+  if (providerId === 'openai' && options?.getDeviceId) result.deviceId = options.getDeviceId();
+  return result;
+}
+
+/** Wrap a native ProviderAuth while keeping its OAuth network in a private worker. */
+export function wrapProviderAuth(auth, providerId, getRoute) {
   const oauth = auth.oauth;
   return {
     ...auth,
@@ -67,14 +75,17 @@ export function wrapCodexAuth(auth, getRoute) {
       login(interaction, options) {
         const route = getRoute();
         if (route === undefined) return oauth.login(interaction, options);
-        // agentName is the only LoginOptions field used by Codex. getDeviceId is a callback.
-        return runScoped('login', route, { agentName: options?.agentName }, interaction.signal, interaction);
+        return runScoped('login', providerId, route, { loginOptions: loginOptions(providerId, options) }, interaction.signal, interaction);
       },
       refresh(credential, signal) {
         const route = getRoute();
         if (route === undefined) return oauth.refresh(credential, signal);
-        return runScoped('refresh', route, credential, signal);
+        return runScoped('refresh', providerId, route, credential, signal);
       },
     },
   };
+}
+
+export function wrapCodexAuth(auth, getRoute) {
+  return wrapProviderAuth(auth, 'openai-codex', getRoute);
 }

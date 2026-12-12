@@ -110,6 +110,21 @@ test('model route keeps SSE when the session does not follow the model route', {
   await Promise.all(dst.sockets.values());
 });
 
+test('provider operations use the selected route and release their pooled transport', { timeout: 8000 }, async t => {
+  const dst = await endpoint(t, 'routed');
+  const routes = createModelRoutes(() => dst.route);
+  t.after(() => routes.dispose());
+  let seen;
+  const call = routes.wrapOperation('provider', async (_model, _context, options) => {
+    seen = options;
+    return get(options.fetch);
+  });
+  assert.equal(await call(model, {}, { marker: true }), 'routed');
+  assert.equal(seen.marker, true);
+  assert.equal(typeof seen.fetch, 'function');
+  await Promise.all(dst.sockets.values());
+});
+
 test('unbind releases the proxy and forwards the caller’s original fetch and transport', { timeout: 8000 }, async t => {
   const dst = await endpoint(t, 'routed');
   let selected = dst.route;

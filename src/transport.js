@@ -1,4 +1,4 @@
-import { lookup } from 'node:dns/promises';
+import dns from 'node:dns';
 import { addAbortListener, once } from 'node:events';
 import { connect as openTcp, isIP } from 'node:net';
 import { domainToASCII } from 'node:url';
@@ -9,6 +9,23 @@ import { retryConnector } from './connection-retry.js';
 
 export const SOCKS_HANDSHAKE_TIMEOUT_MS = 20_000;
 const modelPoolOptions = { connections: 4, keepAliveTimeout: 90_000, keepAliveMaxTimeout: 90_000 };
+
+export function lookupDestination(lookup, host, signal) {
+  signal?.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const abort = signal && addAbortListener(signal, () => finish(signal.reason));
+    function finish(error, address) {
+      if (settled) return;
+      settled = true;
+      abort?.[Symbol.dispose]();
+      if (error) reject(error);
+      else resolve(address);
+    }
+    try { lookup(host, { all: false }, finish); }
+    catch (error) { finish(error); }
+  });
+}
 
 function invalidProxy() {
   return new TypeError('Invalid proxy URL (expected an HTTP, HTTPS, SOCKS5, or SOCKS5H proxy authority).');
@@ -136,7 +153,7 @@ function socksConnector(url) {
 
   async function tunnel({ hostname, port, protocol }, signal) {
     let host = hostname;
-    if (url.protocol === 'socks5:' && !isIP(host)) host = (await lookup(host)).address;
+    if (url.protocol === 'socks5:' && !isIP(host)) host = await lookupDestination(dns.lookup, host, signal);
     if (Buffer.byteLength(host) > 255) throw new Error('SOCKS destination name is too long.');
     const secured = protocol === 'https:';
     try {

@@ -93,6 +93,8 @@ URL 用户信息中的特殊字符应按 URL 规则编码，例如将密码中�
 - Pi 进程内的登录换票和令牌续期也走该 Provider 的路由。
 - 系统浏览器中的授权页面仍使用浏览器自己的网络设置。
 
+对于支持 OAuth 的其他内置 Provider，绑定路由同样应用于 Pi 进程内的登录和令牌续期。
+
 ## Pi 网络跟随当前模型
 
 该开关**默认关闭**。关闭时，Provider 绑定用于模型请求以及上述 Codex 登录和续期，但不会改变其他同进程请求的默认网络路径。如果希望额度查询、自动命名等扩展请求也使用当前模型的出口，可在 `/proxy` 中开启「Pi 网络跟随当前模型」。
@@ -112,7 +114,7 @@ URL 用户信息中的特殊字符应按 URL 规则编码，例如将密码中�
 - `git`、`npm`、`curl` 等独立子进程；
 - 系统浏览器。
 
-> 回环地址豁免只适用于“网络跟随”接管的会话请求。Provider 自身的模型请求仍严格使用该 Provider 选择的路由；本地服务需要直连时，请为其选择「直连」。
+> 回环地址豁免只适用于“网络跟随”接管的会话请求。Provider 自身的模型请求仍严格使用该 Provider 选择的路由；这也包括支持的图片生成、分类和 deferred 请求。本地服务需要直连时，请为其选择「直连」。
 
 ## 密码与环境变量
 
@@ -256,6 +258,8 @@ Select `openai-codex` to reuse the subscription credentials saved by Pi `/login`
 - Login token exchange and token refresh inside the Pi process also use that provider route.
 - Authorization pages in the system browser still use the browser's own network settings.
 
+For other built-in providers that support OAuth, the bound route also applies to in-process login and token refresh.
+
 ### Pi network follows active model
 
 This option is **off by default**. While off, provider bindings cover model requests and the Codex login and refresh operations described above, but do not change the default network path for other same-process requests. Enable **Pi network follows active model** in `/proxy` when extension requests such as quota checks or automatic naming should also use the active model's egress route.
@@ -275,7 +279,7 @@ The following traffic is not rewritten:
 - separate child processes such as `git`, `npm`, and `curl`;
 - the system browser.
 
-> The loopback exemption applies only to session requests intercepted by network following. A provider's own model requests strictly use its selected route; select **Direct** for a local provider that must not use a proxy.
+> The loopback exemption applies only to session requests intercepted by network following. A provider's own model requests strictly use its selected route, including supported image, classifier, and deferred operations; select **Direct** for a local provider that must not use a proxy.
 
 ### Passwords and environment variables
 

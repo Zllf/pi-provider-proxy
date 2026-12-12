@@ -8,7 +8,7 @@ import net from 'node:net';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { inspect, promisify } from 'node:util';
-import { createTransport, validateProxyUrl } from '../src/transport.js';
+import { createTransport, lookupDestination, validateProxyUrl } from '../src/transport.js';
 import { connectProxy, listen, socksProxy } from './fixtures/transport/servers.js';
 
 const transportModule = new URL('../src/transport.js', import.meta.url).href;
@@ -61,6 +61,14 @@ test('validate endpoint authorities and redact malformed input', () => {
   }
 });
 
+test('cancelling a local SOCKS5 DNS lookup stops waiting before proxy setup', async () => {
+  const controller = new AbortController();
+  const started = Promise.withResolvers();
+  const pending = lookupDestination((_host, _options, _callback) => started.resolve(), 'remote.invalid', controller.signal);
+  await started.promise;
+  controller.abort();
+  await assert.rejects(pending, error => error.name === 'AbortError');
+});
 test('HTTP CONNECT isolates proxy credentials from the native Request and origin', deadline, async t => {
   const dst = await origin(t);
   const proxy = await connectProxy(t, dst.port);
