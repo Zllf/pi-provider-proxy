@@ -26,16 +26,27 @@ function networkDetail(error, fallback) {
   return fallback;
 }
 
-export function oauthDiagnostics(operation, language) {
+const providerLabels = {
+  'openai-codex': 'Codex', openai: 'OpenAI', anthropic: 'Anthropic', openrouter: 'OpenRouter',
+};
+
+export function oauthDiagnostics(operation, language, providerId = 'openai-codex') {
   const words = labels[language] ?? labels.en;
+  const provider = providerLabels[providerId] ?? 'Provider';
   let stage = 'setup', status, network;
   return {
     setStage(value) { stage = value; },
     observe(fetch) {
       return async (input, init) => {
         const path = new URL(input?.url ?? input).pathname;
-        stage = ({ '/api/accounts/deviceauth/usercode': 'device', '/api/accounts/deviceauth/token': 'poll',
-          '/oauth/token': operation === 'refresh' ? 'refresh' : 'exchange' })[path] ?? 'request';
+        const stageByPath = {
+          '/api/accounts/deviceauth/usercode': 'device', '/api/accounts/deviceauth/token': 'poll',
+          '/oauth/token': operation === 'refresh' ? 'refresh' : 'exchange',
+          '/api/accounts/oauth/token': operation === 'refresh' ? 'refresh' : 'exchange',
+          '/v1/oauth/token': operation === 'refresh' ? 'refresh' : 'exchange',
+          '/api/v1/auth/keys': 'exchange',
+        };
+        stage = stageByPath[path] ?? 'request';
         status = undefined;
         network = undefined;
         try {
@@ -66,7 +77,7 @@ export function oauthDiagnostics(operation, language) {
           if (tokenErrors.has(reason)) details.push(reason);
         } catch { /* HTML and freeform provider responses stay private. */ }
       }
-      const title = language === 'zh' ? `Codex OAuth ${operation === 'refresh' ? '续期' : '登录'}失败` : `Codex OAuth ${operation} failed`;
+      const title = language === 'zh' ? `${provider} OAuth ${operation === 'refresh' ? '续期' : '登录'}失败` : `${provider} OAuth ${operation} failed`;
       return `${title} (${[words[stage], ...details].join(', ')})`;
     },
   };

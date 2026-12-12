@@ -5,13 +5,13 @@ import { ExtensionRunner, getAgentDir } from '@earendil-works/pi-coding-agent';
 import { openConfig, problem } from './config.js';
 import { parseModelsJson } from './models-config.js';
 import { registerMenu } from './menu.js';
-import { wrapCodexAuth } from './oauth.js';
+import { wrapProviderAuth } from './oauth.js';
 import { createSessionNetwork } from './session-network.js';
 import { createSessionHttp } from './session-http.js';
 import { beforeModelListeners } from './model-events.js';
 import { installRegistryGuard } from './registry-guard.js';
 import { createModelRoutes, probeEndpoint } from './routing.js';
-import { restoreProviderRegistrations } from './provider-registration.js';
+import { restoreProviderRegistration, restoreProviderRegistrations } from './provider-registration.js';
 
 const nativeIds = new Set(['openai-codex', 'anthropic', 'openai', 'google', 'deepseek', 'openrouter']);
 const compatibleApis = new Set([
@@ -71,6 +71,7 @@ export default function providerProxy(pi, HostRunner = ExtensionRunner) {
     return store;
   };
   const registrations = new Map();
+  const registrationOrigins = new Map();
   const modelRoutes = createModelRoutes(
     id => checked().route(id),
     () => store?.read().followModel === true,
@@ -113,8 +114,19 @@ export default function providerProxy(pi, HostRunner = ExtensionRunner) {
     checkLiveBindings(ctx);
     applySessionRoute();
   }
+  function registeredProviderState(ctx, id) {
+    const registry = ctx?.modelRegistry;
+    return {
+      previousProvider: registry?.getRegisteredNativeProvider?.(id),
+      previousConfig: registry?.getRegisteredProviderConfig?.(id),
+    };
+  }
+  function rememberRegistrationOrigin(id, ctx) {
+    if (!registrationOrigins.has(id)) registrationOrigins.set(id, registeredProviderState(ctx, id));
+  }
   function block(id, error) {
     if (blocked.has(id)) return;
+    rememberRegistrationOrigin(id, currentContext);
     const provider = blockedProvider(id, builtins.find(p => p.id === id), error);
     pi.registerProvider(provider);
     registrations.set(id, provider);
@@ -124,6 +136,7 @@ export default function providerProxy(pi, HostRunner = ExtensionRunner) {
   function activate(id, ctx = currentContext) {
     const existing = ctx?.modelRegistry.getRegisteredNativeProvider(id);
     if (registrations.has(id) && registrations.get(id) === existing) return;
+    registrationOrigins.set(id, registeredProviderState(ctx, id));
     const { api } = catalog.get(id);
     const base = ctx?.modelRegistry.getProvider(id) ?? builtins.find(p => p.id === id);
     if (!base) throw problem('UNKNOWN_PROVIDER');
@@ -131,9 +144,13 @@ export default function providerProxy(pi, HostRunner = ExtensionRunner) {
     const provider = {
       ...base,
       ...(api ? { api } : {}),
-      auth: id === 'openai-codex' ? wrapCodexAuth(base.auth, route) : base.auth,
+      auth: base.auth.oauth ? wrapProviderAuth(base.auth, id, route) : base.auth,
       stream: modelRoutes.wrap(id, base.stream),
       streamSimple: modelRoutes.wrap(id, base.streamSimple),
+      ...(base.fetchDeferred && { fetchDeferred: modelRoutes.wrapStreamOperation(id, base.fetchDeferred) }),
+      ...(base.cancelDeferred && { cancelDeferred: modelRoutes.wrapOperation(id, base.cancelDeferred) }),
+      ...(base.generateImages && { generateImages: modelRoutes.wrapOperation(id, base.generateImages) }),
+      ...(base.classify && { classify: modelRoutes.wrapOperation(id, base.classify) }),
     };
     pi.registerProvider(provider);
     registrations.set(id, provider);
@@ -189,9 +206,12 @@ export default function providerProxy(pi, HostRunner = ExtensionRunner) {
     const { modelRegistry } = ctx;
     for (const [id, registration] of registrations) {
       const current = modelRegistry.getRegisteredNativeProvider(id);
-      if (current === registration) pi.unregisterProvider(id);
+      if (current === registration) {
+        restoreProviderRegistration(pi, { id, ...(registrationOrigins.get(id) ?? {}) });
+      }
     }
     registrations.clear();
+    registrationOrigins.clear();
   });
   pi.on('session_start', (event, ctx) => {
     prepareModel(event, ctx);
@@ -215,20 +235,29 @@ export default function providerProxy(pi, HostRunner = ExtensionRunner) {
         for (const id of Object.keys(next.bindings)) {
           if (registrations.has(id)) continue;
           const previousProvider = currentContext?.modelRegistry.getRegisteredNativeProvider(id);
+          const previousConfig = currentContext?.modelRegistry.getRegisteredProviderConfig?.(id);
           activate(id, currentContext);
-          activated.push({ id, previousProvider });
+          activated.push({ id, previousProvider, previousConfig });
         }
       } catch (error) {
         restoreProviderRegistrations(pi, activated);
-        for (const { id } of activated) registrations.delete(id);
+        for (const { id } of activated) {
+          registrations.delete(id);
+          registrationOrigins.delete(id);
+        }
         try { checked().save(previous); } catch { /* Preserve the original failure. */ }
         throw error;
       }
       modelRoutes.refresh();
       for (const id of blocked) {
         if (Object.hasOwn(next.bindings, id)) continue;
-        pi.unregisterProvider(id);
+        const registration = registrations.get(id);
+        const current = currentContext?.modelRegistry.getRegisteredNativeProvider(id);
+        if (current === registration) {
+          restoreProviderRegistration(pi, { id, ...(registrationOrigins.get(id) ?? {}) });
+        }
         registrations.delete(id);
+        registrationOrigins.delete(id);
         blocked.delete(id);
       }
       configureEarlyListener();

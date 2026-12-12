@@ -3,6 +3,14 @@
 本项目的重要变更记录在此文件中。版本遵循[语义化版本规范](https://semver.org/lang/zh-CN/)。本更新日志从 0.2.0 开始；更早的历史请参阅 Git 标签和提交记录。<br>
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org/). This changelog starts with 0.2.0; earlier history is available in the Git tags and commit log.
 
+## 未发布 / Unreleased
+
+### 修复 / Fixed
+
+- 修复与其他扩展组合时普通 Provider 注册在回滚或 reload 后丢失。<br>Preserved ordinary extension Provider registrations across rollback and reload.
+- 让支持的图片、分类、deferred 操作和内置 OAuth login/refresh 使用绑定的 Provider 路由。<br>Routed supported image, classifier, deferred, and built-in OAuth operations through the bound Provider route.
+- 让 SOCKS5 本地 DNS 查询响应请求取消。<br>Made local SOCKS5 DNS lookups respond to request cancellation.
+
 ## [0.3.0] - 2026-12-07
 
 ### 新增 / Added

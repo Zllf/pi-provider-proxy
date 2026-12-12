@@ -29,34 +29,70 @@ export function createModelRoutes(resolveRoute, followsModelRoute = () => false)
     return route;
   }
 
-  function wrap(id, delegate) {
+  function acquire(id, route) {
+    let entry = pools.get(id);
+    if (!entry) {
+      entry = { route, transport: createTransport(route, { modelPool: true }), users: 0, retired: false };
+      pools.set(id, entry);
+    }
+    entry.users++;
+    return entry;
+  }
+
+  function release(entry) {
+    entry.users--;
+    closeIfIdle(entry);
+  }
+
+  function wrapStream(id, delegate, useCodexTransport) {
     return (model, transcript, options) => {
       if (disposed) throw new Error('Model proxy session is closed.');
       const route = currentRoute(id);
       if (route === undefined) return delegate(model, transcript, options);
-      let entry = pools.get(id);
-      if (!entry) {
-        entry = { route, transport: createTransport(route, { modelPool: true }), users: 0, retired: false };
-        pools.set(id, entry);
-      }
-      entry.users++;
-      const release = () => { entry.users--; closeIfIdle(entry); };
+      const entry = acquire(id, route);
       try {
-        const codex = model.api === 'openai-codex-responses';
+        const codex = useCodexTransport && model.api === 'openai-codex-responses';
         const useSse = codex && !followsModelRoute();
         const stream = delegate(model, transcript, {
           ...options,
           fetch: codex ? codexFetch(entry.transport.fetch, options?.signal) : entry.transport.fetch,
           ...(useSse ? { transport: 'sse' } : {}),
         });
-        stream.result().then(release, release);
+        stream.result().then(() => release(entry), () => release(entry));
         return stream;
-      } catch (error) { release(); throw error; }
+      } catch (error) { release(entry); throw error; }
     };
   }
 
+  function wrap(id, delegate) {
+    return wrapStream(id, delegate, true);
+  }
+
+  function wrapOperation(id, delegate) {
+    return (model, context, options) => {
+      if (disposed) throw new Error('Model proxy session is closed.');
+      const route = currentRoute(id);
+      if (route === undefined) return delegate(model, context, options);
+      const entry = acquire(id, route);
+      try {
+        const result = delegate(model, context, { ...options, fetch: entry.transport.fetch });
+        return Promise.resolve(result).then(value => {
+          release(entry);
+          return value;
+        }, error => {
+          release(entry);
+          throw error;
+        });
+      } catch (error) { release(entry); throw error; }
+    };
+  }
+
+  function wrapStreamOperation(id, delegate) {
+    return wrapStream(id, delegate, false);
+  }
+
   return {
-    wrap, retire,
+    wrap, wrapOperation, wrapStreamOperation, retire,
     refresh() {
       for (const id of pools.keys()) {
         try { currentRoute(id); } catch { /* Next request reports the configuration error. */ }

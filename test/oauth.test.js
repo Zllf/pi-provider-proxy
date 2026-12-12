@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { builtinProviders } from '@earendil-works/pi-ai/providers/all';
 import { openaiCodexProvider } from '@earendil-works/pi-ai/providers/openai-codex';
 import { wrapCodexAuth } from '../src/oauth.js';
 
@@ -17,7 +18,7 @@ const token = { access_token: access, refresh_token: refresh, expires_in: 3600 }
 
 // Load the real wrapper, worker, and Pi peer. Only the worker's transport module is
 // replaced. All worker network traffic terminates at this test's loopback endpoint.
-async function fixture(t, handler, { managed = false } = {}) {
+async function fixture(t, handler, { managed = false, providerId = 'openai-codex' } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'pi-scoped-oauth-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const requests = [];
@@ -57,8 +58,11 @@ async function fixture(t, handler, { managed = false } = {}) {
       };
     }
   `);
-  const { wrapCodexAuth } = await import(pathToFileURL(join(dir, 'oauth.js')).href);
-  return { oauth: route => wrapCodexAuth(openaiCodexProvider().auth, () => route).oauth, requests };
+  const { wrapProviderAuth } = await import(pathToFileURL(join(dir, 'oauth.js')).href);
+  const provider = providerId === 'openai-codex'
+    ? openaiCodexProvider()
+    : builtinProviders().find(candidate => candidate.id === providerId);
+  return { oauth: route => wrapProviderAuth(provider.auth, providerId, () => route).oauth, requests };
 }
 
 function checkCredential(credential, start) {
@@ -135,6 +139,28 @@ test('managed install uses the host peer for native device login and refresh', {
   assert.ok(requests.every(r => r.route === route));
   assert.equal(new URLSearchParams(requests[2].body).get('code_verifier'), 'device-verifier');
   assert.equal(new URLSearchParams(requests[3].body).get('refresh_token'), 'fake-old-refresh');
+});
+
+test('native OpenAI OAuth refresh uses the selected route', { timeout: 15000 }, async t => {
+  const { oauth, requests } = await fixture(t, path => {
+    if (path.endsWith('/api/accounts/oauth/token')) {
+      return {
+        access_token: 'new-access', refresh_token: 'new-refresh', expires_in: 3600,
+        scope: 'openid chatgpt.tokens.use.direct',
+      };
+    }
+    return undefined;
+  }, { providerId: 'openai' });
+  const credential = await oauth('direct').refresh({
+    type: 'oauth', access: 'old-access', refresh: 'old-refresh', clientId: 'client-id',
+  }, t.signal);
+  assert.equal(credential.access, 'new-access');
+  assert.equal(credential.refresh, 'new-refresh');
+  assert.equal(credential.clientId, 'client-id');
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].path, '/api/accounts/oauth/token');
+  assert.equal(requests[0].route, 'direct');
+  assert.equal(new URLSearchParams(requests[0].body).get('refresh_token'), 'old-refresh');
 });
 
 test('aborting an active refresh closes the stalled request', { timeout: 15000 }, async t => {
