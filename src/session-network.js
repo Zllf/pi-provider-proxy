@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Dispatcher, Dispatcher1Wrapper } from 'undici';
 import { unwrapHandler } from './dispatcher-compat.js';
 import { isLoopbackHost } from './local-target.js';
@@ -13,6 +14,16 @@ function rejectDispatch(handler, error) {
   else if (typeof handler.onError === 'function') handler.onError(error);
   else throw error;
   return false;
+}
+
+// Pi creates the Codex socket after awaiting provider hooks. Only pin upgrades
+// to that model origin; ordinary fetches must still follow the active session.
+const modelSocket = new AsyncLocalStorage();
+function dispatchTarget(state, options) {
+  const origin = new URL(options.origin);
+  const pin = options.upgrade === 'websocket' && modelSocket.getStore();
+  if (pin?.dispatcher && pin.origin === origin.origin) return pin;
+  return isLoopbackHost(origin.hostname) ? undefined : state.route;
 }
 
 function dispatchRoute(route, options, handler) {
@@ -37,8 +48,8 @@ class SessionDispatcher extends Dispatcher {
   get eventSourceOptions() { return this.#original.eventSourceOptions; }
 
   dispatch(options, handler) {
-    const route = this.#state.route;
-    if (route && !isLoopbackHost(new URL(options.origin).hostname)) return dispatchRoute(route, options, handler);
+    const route = dispatchTarget(this.#state, options);
+    if (route) return dispatchRoute(route, options, handler);
     return this.#original.dispatch(options, this.#adapt(handler));
   }
 }
@@ -65,9 +76,8 @@ function installPiDispatcher(state, host, adapter) {
   if (Object.hasOwn(host, 'dispatch') || Object.hasOwn(target, 'dispatch') || !Object.isExtensible(target)) return;
   const dispatch = target.dispatch;
   function installed(options, handler) {
-    if (this === globalThis[modern] && state.route && !isLoopbackHost(new URL(options.origin).hostname)) {
-      return dispatchRoute(state.route, options, handler);
-    }
+    const route = this === globalThis[modern] && dispatchTarget(state, options);
+    if (route) return dispatchRoute(route, options, handler);
     return dispatch.call(this, options, handler);
   }
   Object.defineProperty(target, 'dispatch', { configurable: true, writable: true, value: installed });
@@ -115,7 +125,31 @@ function resolve(route) {
 
 export function createSessionNetwork() {
   let state, hooks, current;
+  const pins = new Set();
   const retiring = new Set();
+
+  function restoreIfIdle() {
+    if (current !== undefined || pins.size || !hooks) return;
+    restore(hooks);
+    state = undefined;
+    hooks = undefined;
+  }
+
+  function pinWebSocket(route, baseUrl, dispatcher) {
+    if (route !== current || !state?.route?.dispatcher || !baseUrl) return;
+    const pin = { origin: new URL(baseUrl).origin, dispatcher };
+    pins.add(pin);
+    return {
+      run: start => modelSocket.run(pin, start),
+      release: () => releasePin(pin),
+    };
+  }
+
+  function releasePin(pin) {
+    if (!pins.delete(pin)) return;
+    pin.dispatcher = undefined;
+    restoreIfIdle();
+  }
 
   function retire(dispatcher) {
     if (!dispatcher) return;
@@ -133,17 +167,15 @@ export function createSessionNetwork() {
     const previous = state.route;
     state.route = route === undefined ? undefined : resolve(route);
     current = route;
-    if (route === undefined) {
-      restore(hooks);
-      state = undefined;
-      hooks = undefined;
-    }
+    restoreIfIdle();
     retire(previous?.dispatcher);
   }
 
   return {
-    set,
+    set, pinWebSocket,
     dispose() {
+      // Unlike switching to inherit, final shutdown cannot wait for a delegate.
+      for (const pin of pins) releasePin(pin);
       set(undefined);
       return Promise.allSettled(retiring);
     },

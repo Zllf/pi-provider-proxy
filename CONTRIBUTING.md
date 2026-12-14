@@ -11,8 +11,8 @@ Thank you for contributing to `pi-provider-proxy`. Bug reports, documentation im
 
 ## 开发环境 / Development setup
 
-使用 Node.js 22.19.0 或更高版本。当前版本已在 Pi 1.8.0 上验证。<br>
-Use Node.js 22.19.0 or newer. The current release is tested with Pi 1.8.0.
+使用 Node.js 22.19.0 或更高版本。当前版本已在 Pi 1.10.0 上验证。<br>
+Use Node.js 22.19.0 or newer. The current release is tested with Pi 1.10.0.
 
 ```sh
 git clone https://github.com/Zllf/pi-provider-proxy.git

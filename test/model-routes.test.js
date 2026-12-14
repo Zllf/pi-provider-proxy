@@ -3,9 +3,10 @@ import { once } from 'node:events';
 import http from 'node:http';
 import test from 'node:test';
 import { createModelRoutes } from '../src/routing.js';
+import { createSessionNetwork } from '../src/session-network.js';
 import { listen, socksProxy } from './fixtures/transport/servers.js';
 
-const model = { api: 'openai-codex-responses' };
+const model = { api: 'openai-codex-responses', baseUrl: 'http://model.invalid' };
 const target = 'http://model.invalid/v1';
 function run(_model, work, options) {
   const done = work(options);
@@ -85,9 +86,32 @@ test('shutdown disposal closes a pending model stream transport', { timeout: 800
   hold.resolve();
   await stream.result();
 });
+
+test('shutdown removes global dispatcher hooks even when a Codex delegate has not settled', async () => {
+  const network = createSessionNetwork();
+  const routes = createModelRoutes(() => 'direct', network);
+  const slots = [1, 2].map(v => Symbol.for(`undici.globalDispatcher.${v}`));
+  const original = slots.map(key => globalThis[key]);
+  const hold = Promise.withResolvers();
+  network.set('direct');
+  const stream = routes.wrap('provider', run)(model, () => hold.promise);
+  try {
+    network.set(undefined); // keep the pending handshake pinned while the session is live
+    routes.dispose();
+    await network.dispose();
+    for (const [i, key] of slots.entries()) assert.equal(globalThis[key], original[i]);
+  } finally {
+    hold.resolve();
+    await stream.result();
+  }
+});
+
 test('model route keeps Codex auto transport when the session follows the model route', { timeout: 8000 }, async t => {
   const dst = await endpoint(t, 'routed');
-  const routes = createModelRoutes(() => dst.route, () => true);
+  const network = createSessionNetwork();
+  network.set(dst.route);
+  t.after(() => network.dispose());
+  const routes = createModelRoutes(() => dst.route, network);
   t.after(() => routes.dispose());
   const call = routes.wrap('provider', run);
   await call(model, options => {
@@ -100,7 +124,7 @@ test('model route keeps Codex auto transport when the session follows the model 
 
 test('model route keeps SSE when the session does not follow the model route', { timeout: 8000 }, async t => {
   const dst = await endpoint(t, 'routed');
-  const routes = createModelRoutes(() => dst.route, () => false);
+  const routes = createModelRoutes(() => dst.route);
   t.after(() => routes.dispose());
   const call = routes.wrap('provider', run);
   await call(model, options => {

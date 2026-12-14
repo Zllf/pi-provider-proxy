@@ -7,7 +7,7 @@
 ## 环境要求
 
 - Node.js 22.19.0 或更高版本。
-- Pi；当前版本已在 Pi 1.8.0 上验证。
+- Pi；当前版本已在 Pi 1.10.0 上验证。
 
 ## 安装与升级
 
@@ -23,10 +23,10 @@ pi install npm:@zllf/pi-provider-proxy
 pi update npm:@zllf/pi-provider-proxy
 ```
 
-也可以固定到 GitHub 发布标签，例如当前 0.3.0 版本：
+也可以固定到 GitHub 发布标签，例如 0.3.2 版本：
 
 ```sh
-pi install git:github.com/Zllf/pi-provider-proxy@v0.3.0
+pi install git:github.com/Zllf/pi-provider-proxy@v0.3.2
 ```
 
 安装或升级后，在已打开的 Pi 会话中执行 `/reload`，再输入 `/proxy`。
@@ -41,7 +41,7 @@ pi install git:github.com/Zllf/pi-provider-proxy@v0.3.0
 3. 修改从下一次请求生效；已经开始的回答继续使用原路由直至结束。
 4. 使用「测试路由」向服务商端点发送 `HEAD` 请求。`401` 或 `403` 表示已收到目标站点响应，不代表账号已通过鉴权；`407` 只表示代理要求认证，尚未验证目标站点。
 
-共享配置可以被多个服务商复用。正在使用的配置必须先解除绑定才能删除。若另一个 Pi 会话修改了配置，当前会话会要求执行 `/reload`，避免覆盖其他会话的修改。
+共享配置可以被多个服务商复用。正在使用的配置必须先解除绑定才能删除。若另一个 Pi 进程修改了配置，当前会话会要求执行 `/reload`，避免覆盖其他进程的修改。共享同一个 `ModelRuntime` 的会话共用配置，在任一会话执行 `/reload` 即可刷新；已开始的请求继续使用原路由。
 
 ## 代理协议
 
@@ -89,7 +89,7 @@ URL 用户信息中的特殊字符应按 URL 规则编码，例如将密码中�
 选择 `openai-codex` 可复用 Pi `/login` 保存的订阅凭据。绑定路由后：
 
 - 未开启网络跟随时，Codex 使用 SSE。
-- 开启「Pi 网络跟随当前模型」后，Codex 保留自动传输选择，优先使用 WebSocket，并在需要时回退到 SSE；两种传输都走当前 Provider 的路由。
+- 开启「Pi 网络跟随当前模型」后，若请求开始时进程默认路由与 Codex 的绑定一致，Codex 优先使用 WebSocket，并在需要时回退到 SSE。即使子会话在握手前切换了路由，握手和回退请求仍走原绑定。若请求开始时默认网络正跟随其他路由，Codex 使用 SSE。
 - Pi 进程内的登录换票和令牌续期也走该 Provider 的路由。
 - 系统浏览器中的授权页面仍使用浏览器自己的网络设置。
 
@@ -106,6 +106,8 @@ URL 用户信息中的特殊字符应按 URL 规则编码，例如将密码中�
 - Node.js `http` / `https` 默认客户端。
 
 切换模型或更改绑定时，新请求使用新出口。当前 Provider 选择「继承」或关闭开关后，恢复 Pi 原有网络设置。
+
+主会话和子会话共享同一个 `ModelRuntime` 时，进程默认网络跟随最近启动、选模或发起对话的会话。该会话退出后，恢复到上一个仍在运行的会话。
 
 以下流量不被改写：
 
@@ -138,7 +140,7 @@ export MY_PROXY='socks5h://user:password@proxy.example:1080'
 
 ## 连接行为
 
-- 同一 Pi 会话内，同一 Provider 的多轮模型请求会复用连接。每个目标站点最多并发使用 4 条连接，空闲连接最长保留 90 秒，实际时长取决于上游。
+- 共享同一个 `ModelRuntime` 的 Pi 会话共用每个 Provider 的代理注册和连接池。子会话退出不会关闭其他会话仍在使用的路由。每个目标站点最多并发使用 4 条连接，空闲连接最长保留 90 秒，实际时长取决于上游。
 - 更换路由后，新请求使用新连接；已开始的流继续使用旧连接，结束后旧连接会被关闭。
 - SOCKS5 建连时限为 20 秒，调用方可以设置更短的请求期限。
 - 扩展接管的连接在请求发出前遇到重置时，会在同一路由上最多补试 3 次；补试须在首次建连后的 5 秒内启动。请求已经发出后不会因响应重置而自动重放。
@@ -172,7 +174,7 @@ Configure separate HTTP, HTTPS, or SOCKS5 routes for each Pi model provider. For
 ### Requirements
 
 - Node.js 22.19.0 or newer.
-- Pi; the current release has been verified with Pi 1.8.0.
+- Pi; the current release has been verified with Pi 1.10.0.
 
 ### Install and upgrade
 
@@ -188,10 +190,10 @@ Upgrade an existing installation:
 pi update npm:@zllf/pi-provider-proxy
 ```
 
-You can also pin a GitHub release tag, for example the current 0.3.0 release:
+You can also pin a GitHub release tag, for example version 0.3.2:
 
 ```sh
-pi install git:github.com/Zllf/pi-provider-proxy@v0.3.0
+pi install git:github.com/Zllf/pi-provider-proxy@v0.3.2
 ```
 
 After installing or upgrading, run `/reload` in an open Pi session, then enter `/proxy`.
@@ -206,7 +208,7 @@ After installing or upgrading, run `/reload` in an open Pi session, then enter `
 3. Changes apply to the next request. Responses already in progress keep their original route until they finish.
 4. Use **Test route** to send a `HEAD` request to the provider endpoint. `401` or `403` proves that the target returned a response, not that account authentication succeeded. `407` only means that the proxy requested authentication; target connectivity remains unverified.
 
-A shared profile can serve multiple providers. Unbind a profile before deleting it. If another Pi session changes the settings, the current session asks for `/reload` rather than overwriting the other session's changes.
+A shared profile can serve multiple providers. Unbind a profile before deleting it. If another Pi process changes the settings, the current session asks you to run `/reload` rather than overwriting those changes. Sessions sharing a `ModelRuntime` share their settings. Running `/reload` in any of them refreshes the settings for all of them without rerouting requests already in progress.
 
 ### Proxy protocols
 
@@ -254,7 +256,7 @@ Run `/reload` after changing a provider protocol. To prevent requests from using
 Select `openai-codex` to reuse the subscription credentials saved by Pi `/login`. With a managed route:
 
 - Codex uses SSE while network following is off.
-- With **Pi network follows active model** enabled, Codex keeps automatic transport selection, preferring WebSocket and falling back to SSE when needed. Both transports use the current provider route.
+- With **Pi network follows active model** enabled, Codex prefers WebSocket and falls back to SSE if the process default matches its bound route at request start. Both the handshake and fallback use that binding even if a subagent changes the default before the connection opens. If the default already differs at request start, Codex uses SSE.
 - Login token exchange and token refresh inside the Pi process also use that provider route.
 - Authorization pages in the system browser still use the browser's own network settings.
 
@@ -271,6 +273,8 @@ When enabled, requests using process defaults follow the active provider route:
 - Node.js `http` / `https` default clients.
 
 New requests use the new route after a model switch or binding change. Selecting **Inherit** for the active provider or turning the option off restores Pi's original network settings.
+
+When a parent and its subagents share a `ModelRuntime`, process defaults follow the session that most recently started, selected a model, or began a run. When that session exits, the previous live session takes over.
 
 The following traffic is not rewritten:
 
@@ -303,7 +307,7 @@ Environment variables are not encrypted storage: process environments, shell his
 
 ### Connection behavior
 
-- Model requests for the same provider reuse connections within a Pi session. Each target origin uses at most 4 concurrent connections, and idle connections are retained for up to 90 seconds, subject to upstream behavior.
+- Pi sessions sharing a `ModelRuntime` reuse one proxy registration and connection pool per provider. Closing a subagent leaves routes used by other live sessions intact. Each target origin uses at most 4 concurrent connections, and idle connections are retained for up to 90 seconds, subject to upstream behavior.
 - After a route change, new requests use new connections. Existing streams finish on their old connections, which are then closed.
 - The SOCKS5 connection timeout is 20 seconds; callers can impose shorter request deadlines.
 - If a managed connection resets before the request is sent, the extension retries on the same route at most 3 times, starting retries within 5 seconds of the first connection attempt. A request is not automatically replayed after it has been sent.
