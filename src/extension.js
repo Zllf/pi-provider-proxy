@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
+import * as piAi from '@earendil-works/pi-ai';
 import { builtinProviders } from '@earendil-works/pi-ai/providers/all';
 import { ExtensionRunner, getAgentDir } from '@earendil-works/pi-coding-agent';
 import { openConfig, problem } from './config.js';
@@ -59,31 +60,111 @@ function blockedProvider(id, native, error) {
   };
 }
 
-export default function providerProxy(pi, HostRunner = ExtensionRunner) {
+// Pi gives each runner its own ModelRegistry facade, but in-process subagents
+// can share its backing ModelRuntime. Even separately loaded copies of this
+// extension must agree on the owner of the native provider registrations.
+const runtimes = globalThis[Symbol.for('@zllf/pi-provider-proxy.runtimes.v1')] ??= new WeakMap();
+
+function readConfiguration(builtins) {
   const dir = getAgentDir();
-  const builtins = builtinProviders();
   const catalog = supportedCatalog(dir, builtins);
   let store, loadError;
   try { store = openConfig(join(dir, 'provider-proxy.json'), id => catalog.has(id)); }
   catch (error) { loadError = error; }
+  return { catalog, store, loadError };
+}
+
+function routingFor(registry, pi, reason) {
+  const runtime = registry.runtime ?? registry;
+  const existing = runtimes.get(runtime);
+  if (existing) {
+    if (reason === 'reload') existing.reload(pi, registry);
+    return existing;
+  }
+
+  const builtins = builtinProviders();
   const checked = () => {
-    if (loadError) throw loadError;
-    return store;
+    if (routing.loadError) throw routing.loadError;
+    return routing.store;
   };
   const registrations = new Map();
   const registrationOrigins = new Map();
-  const modelRoutes = createModelRoutes(
-    id => checked().route(id),
-    () => store?.read().followModel === true,
-  );
   const blocked = new Set();
   const sessionNetwork = createSessionNetwork();
+  function resolveRoute(id) {
+    const store = checked();
+    if (blocked.has(id)) throw problem('STALE_BINDING');
+    return store.route(id);
+  }
+  const modelRoutes = createModelRoutes(resolveRoute, sessionNetwork);
   const sessionHttp = createSessionHttp();
-  let activeProvider;
-  let currentContext;
+  const sessions = new Map();
+
+  function applySessionRoute() {
+    const activeProvider = [...sessions.values()].at(-1);
+    let route;
+    if (activeProvider && routing.store?.read().followModel) {
+      try { route = resolveRoute(activeProvider); }
+      catch (error) { route = error; }
+    }
+    sessionNetwork.set(route);
+    sessionHttp.set(route);
+  }
+
+  function restoreRegistration(api, modelRegistry, id) {
+    if (modelRegistry.getRegisteredNativeProvider(id) === registrations.get(id)) {
+      restoreProviderRegistration(api, { id, ...registrationOrigins.get(id) });
+    }
+    registrations.delete(id);
+    registrationOrigins.delete(id);
+    blocked.delete(id);
+  }
+
+  const routing = {
+    ...readConfiguration(builtins), builtins, checked, resolveRoute, registrations, registrationOrigins,
+    modelRoutes, blocked, applySessionRoute, restoreRegistration,
+    reload(api, modelRegistry) {
+      // Other runners still hold this object. Replace its snapshot, not their
+      // leases, and rebuild registrations over the new effective providers.
+      const next = readConfiguration(builtins);
+      for (const id of registrations.keys()) restoreRegistration(api, modelRegistry, id);
+      Object.assign(routing, next);
+      modelRoutes.refresh();
+    },
+    select(session, id) {
+      // Process defaults follow the most recently selected live session.
+      sessions.delete(session);
+      sessions.set(session, id);
+    },
+    release(session, pi, modelRegistry) {
+      if (!sessions.delete(session)) return;
+      if (sessions.size) return applySessionRoute();
+      runtimes.delete(runtime);
+      modelRoutes.dispose();
+      sessionNetwork.dispose();
+      sessionHttp.dispose();
+      // Pi retains this runtime across /reload. Leave later third-party registrations alone.
+      for (const id of registrations.keys()) restoreRegistration(pi, modelRegistry, id);
+    },
+  };
+  runtimes.set(runtime, routing);
+  return routing;
+}
+
+export default function providerProxy(pi, HostRunner = ExtensionRunner, onCleanup = piAi.registerSessionResourceCleanup) {
+  const session = Symbol();
+  let routing;
+  let registry;
   let releaseRegistryGuard;
+  let releaseCleanup;
   function guardRegistryRequest(model) {
-    if (!model || !registrations.has(model.provider) || blocked.has(model.provider)) return;
+    const { registrations, blocked, catalog, loadError } = routing;
+    if (!model || !registrations.has(model.provider)) return;
+    if (blocked.has(model.provider)) {
+      const error = loadError ?? problem('STALE_BINDING');
+      block(model.provider, error);
+      throw error;
+    }
     const entry = catalog.get(model.provider);
     if (!entry) return;
     const accepted = entry.native
@@ -95,52 +176,54 @@ export default function providerProxy(pi, HostRunner = ExtensionRunner) {
     throw error;
   }
 
-  function applySessionRoute() {
-    let route;
-    if (activeProvider && store?.read().followModel) {
-      try {
-        if (blocked.has(activeProvider)) throw problem('STALE_BINDING');
-        route = store.route(activeProvider);
-      } catch (error) { route = error; }
+  function selectProvider(id, ctx, reason) {
+    if (!routing) {
+      registry = ctx.modelRegistry;
+      routing = routingFor(registry, pi, reason);
+      releaseRegistryGuard = installRegistryGuard(registry, guardRegistryRequest);
+      // SDK dispose invalidates pi and ctx before running resource cleanups.
+      // Only the captured registry is safe to use for restoring providers then.
+      const sessionId = ctx.sessionManager?.getSessionId?.();
+      if (sessionId) {
+        releaseCleanup = onCleanup?.(disposedId => {
+          if (disposedId === sessionId) shutdown(registry);
+        });
+      }
     }
-    sessionNetwork.set(route);
-    sessionHttp.set(route);
+    routing.select(session, id);
+    ensureRegistrations();
+    checkLiveBindings();
+    routing.applySessionRoute();
   }
-  function selectProvider(id, ctx) {
-    releaseRegistryGuard?.();
-    releaseRegistryGuard = installRegistryGuard(ctx.modelRegistry, guardRegistryRequest);
-    ensureRegistrations(ctx);
-    activeProvider = id;
-    checkLiveBindings(ctx);
-    applySessionRoute();
-  }
-  function registeredProviderState(ctx, id) {
-    const registry = ctx?.modelRegistry;
+  function registeredProviderState(id) {
     return {
-      previousProvider: registry?.getRegisteredNativeProvider?.(id),
-      previousConfig: registry?.getRegisteredProviderConfig?.(id),
+      previousProvider: registry.getRegisteredNativeProvider(id),
+      previousConfig: registry.getRegisteredProviderConfig?.(id),
     };
   }
-  function rememberRegistrationOrigin(id, ctx) {
-    if (!registrationOrigins.has(id)) registrationOrigins.set(id, registeredProviderState(ctx, id));
-  }
   function block(id, error) {
-    if (blocked.has(id)) return;
-    rememberRegistrationOrigin(id, currentContext);
+    const { blocked, registrationOrigins, builtins, registrations, modelRoutes } = routing;
+    // A sibling's extension factory can replace our guard before session_start.
+    // Preserve that newer registration, not our own wrapper, for final cleanup.
+    const previous = registeredProviderState(id);
+    const ours = registrations.has(id) && previous.previousProvider === registrations.get(id);
+    if (ours && blocked.has(id)) return;
+    if (!ours) registrationOrigins.set(id, previous);
     const provider = blockedProvider(id, builtins.find(p => p.id === id), error);
     pi.registerProvider(provider);
     registrations.set(id, provider);
     modelRoutes.retire(id);
     blocked.add(id);
   }
-  function activate(id, ctx = currentContext) {
-    const existing = ctx?.modelRegistry.getRegisteredNativeProvider(id);
+  function activate(id) {
+    const { registrations, registrationOrigins, catalog, builtins, resolveRoute, modelRoutes } = routing;
+    const existing = registry.getRegisteredNativeProvider(id);
     if (registrations.has(id) && registrations.get(id) === existing) return;
-    registrationOrigins.set(id, registeredProviderState(ctx, id));
+    registrationOrigins.set(id, registeredProviderState(id));
     const { api } = catalog.get(id);
-    const base = ctx?.modelRegistry.getProvider(id) ?? builtins.find(p => p.id === id);
+    const base = registry.getProvider(id) ?? builtins.find(p => p.id === id);
     if (!base) throw problem('UNKNOWN_PROVIDER');
-    const route = () => checked().route(id);
+    const route = () => resolveRoute(id);
     const provider = {
       ...base,
       ...(api ? { api } : {}),
@@ -155,19 +238,20 @@ export default function providerProxy(pi, HostRunner = ExtensionRunner) {
     pi.registerProvider(provider);
     registrations.set(id, provider);
   }
-  function ensureRegistrations(ctx) {
-    currentContext = ctx;
+  function ensureRegistrations() {
+    const { loadError, catalog, store, blocked } = routing;
     for (const id of loadError ? catalog.keys() : Object.keys(store.read().bindings)) {
-      if (loadError || !catalog.has(id)) block(id, loadError ?? problem('STALE_BINDING'));
-      else activate(id, ctx);
+      if (loadError || blocked.has(id) || !catalog.has(id)) block(id, loadError ?? problem('STALE_BINDING'));
+      else activate(id);
     }
   }
   // Registrations are made after other extensions have initialized their providers.
   // Compose over the effective provider so existing auth, models and stream behavior remain intact.
-  function checkLiveBindings(ctx) {
+  function checkLiveBindings() {
+    const { registrations, store, catalog, blocked } = routing;
     if (!registrations.size || !store) return;
     const bindings = store.read().bindings;
-    const models = ctx.modelRegistry.getAll();
+    const models = registry.getAll();
     for (const id of registrations.keys()) {
       if (!Object.hasOwn(bindings, id) || blocked.has(id)) continue;
       const { native, api } = catalog.get(id);
@@ -182,7 +266,7 @@ export default function providerProxy(pi, HostRunner = ExtensionRunner) {
   let releaseEarlyListener;
   function prepareModel(event, ctx) {
     if (prepared.has(event)) return;
-    selectProvider((event.type === 'model_select' ? event.model : ctx.model)?.provider, ctx);
+    selectProvider((event.type === 'model_select' ? event.model : ctx.model)?.provider, ctx, event.reason);
     prepared.add(event);
   }
   function configureEarlyListener() {
@@ -192,35 +276,29 @@ export default function providerProxy(pi, HostRunner = ExtensionRunner) {
   }
   pi.on('model_select', prepareModel);
   pi.on('before_agent_start', (_event, ctx) => selectProvider(ctx.model?.provider, ctx));
-  pi.on('session_shutdown', (_event, ctx) => {
+  function shutdown(api) {
+    releaseCleanup?.();
+    releaseCleanup = undefined;
     releaseEarlyListener?.();
     releaseEarlyListener = undefined;
     releaseRegistryGuard?.();
     releaseRegistryGuard = undefined;
-    activeProvider = undefined;
-    modelRoutes.dispose();
-    sessionNetwork.dispose();
-    sessionHttp.dispose();
-    // Pi keeps its model runtime across /reload, including providers that the
-    // new extension instance may no longer register.
-    const { modelRegistry } = ctx;
-    for (const [id, registration] of registrations) {
-      const current = modelRegistry.getRegisteredNativeProvider(id);
-      if (current === registration) {
-        restoreProviderRegistration(pi, { id, ...(registrationOrigins.get(id) ?? {}) });
-      }
-    }
-    registrations.clear();
-    registrationOrigins.clear();
-  });
+    const active = routing;
+    routing = undefined;
+    active?.release(session, api, registry);
+    registry = undefined;
+  }
+  pi.on('session_shutdown', () => shutdown(pi));
   pi.on('session_start', (event, ctx) => {
     prepareModel(event, ctx);
+    const { loadError, blocked } = routing;
     if (loadError) ctx.ui.notify(loadError.message, 'error');
     else if (blocked.size) ctx.ui.notify(`${[...blocked].join(', ')} — ${problem('STALE_BINDING').message}`, 'warning');
   });
   const commandHandler = registerMenu(pi, {
-    read: () => checked().read(),
+    read: () => routing.checked().read(),
     save: next => {
+      const { checked, blocked, catalog, registrations, registrationOrigins, modelRoutes } = routing;
       const previous = checked().read();
       for (const id of Object.keys(next.bindings)) {
         if (blocked.has(id)) {
@@ -234,10 +312,8 @@ export default function providerProxy(pi, HostRunner = ExtensionRunner) {
         checked().save(next);
         for (const id of Object.keys(next.bindings)) {
           if (registrations.has(id)) continue;
-          const previousProvider = currentContext?.modelRegistry.getRegisteredNativeProvider(id);
-          const previousConfig = currentContext?.modelRegistry.getRegisteredProviderConfig?.(id);
-          activate(id, currentContext);
-          activated.push({ id, previousProvider, previousConfig });
+          activate(id);
+          activated.push({ id, ...registrationOrigins.get(id) });
         }
       } catch (error) {
         restoreProviderRegistrations(pi, activated);
@@ -251,24 +327,18 @@ export default function providerProxy(pi, HostRunner = ExtensionRunner) {
       modelRoutes.refresh();
       for (const id of blocked) {
         if (Object.hasOwn(next.bindings, id)) continue;
-        const registration = registrations.get(id);
-        const current = currentContext?.modelRegistry.getRegisteredNativeProvider(id);
-        if (current === registration) {
-          restoreProviderRegistration(pi, { id, ...(registrationOrigins.get(id) ?? {}) });
-        }
-        registrations.delete(id);
-        registrationOrigins.delete(id);
-        blocked.delete(id);
+        routing.restoreRegistration(pi, registry, id);
       }
       configureEarlyListener();
-      applySessionRoute();
+      routing.applySessionRoute();
     },
     providers: ctx => {
       selectProvider(ctx.model?.provider, ctx);
-      return [...new Set([...catalog.keys(), ...blocked])];
+      return [...new Set([...routing.catalog.keys(), ...routing.blocked])];
     },
-    isBlocked: id => blocked.has(id),
+    isBlocked: id => routing.blocked.has(id),
     probe: (id, ctx) => {
+      const { blocked, checked } = routing;
       if (blocked.has(id)) throw problem('STALE_BINDING');
       const model = ctx.model?.provider === id ? ctx.model : ctx.modelRegistry.getAll().find(m => m.provider === id);
       return probeEndpoint(model?.baseUrl, checked().route(id));

@@ -227,6 +227,7 @@ export function createTransport(route, { retrySocksHandshake = false, modelPool 
   const dispatcher = createRouteDispatcher(route, retrySocksHandshake, modelPool);
   let closing;
   return {
+    dispatcher,
     async fetch(input, init) {
       if (closing) throw new TypeError('Transport is closed.');
       // Node and the installed undici have separately branded Fetch classes.
