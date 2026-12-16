@@ -12,6 +12,7 @@ async function run(answers, options = {}) {
   const ctx = { mode: options.mode ?? 'tui', hasUI: true, model: { provider: 'openai-codex' }, ui: {
     async select(title, labels) {
       dialogs.push([title, ...labels]);
+      options.onDialog?.(title);
       const answer = queue.shift();
       if (answer === undefined) return undefined;
       const matches = labels.filter(label => answer instanceof RegExp ? answer.test(label) : label === answer);
@@ -50,10 +51,11 @@ async function run(answers, options = {}) {
   return { config, saves, notices, dialogs, probes, description: command.description };
 }
 
-const profiles = 'Shared proxy profiles', add = 'Add profile', enter = 'Paste proxy URL';
-const edit = 'Edit proxy', remove = 'Remove profile', bind = 'Change provider route';
+const profiles = 'My proxies', add = 'Add proxy', enter = 'Paste proxy URL';
+const edit = 'Edit proxy address', remove = 'Delete proxy', bind = 'Switch proxy';
 const shared = { profiles: { office: '$MY_PROXY' }, bindings: { anthropic: 'office', 'openai-codex': 'office' } };
-const office = /^Profile office /;
+const office = /^office /;
+const zoneToggle = (text, state) => `${text.followZone} — ${state} — ${text.zoneHint}`;
 
 test('platform UI language has priority, first preferred language wins, command execution is bounded', () => {
   for (const [platform, raw, expect, command, args] of [
@@ -97,10 +99,11 @@ test('every service code has a specific translation and unknown exceptions never
 });
 
 test('uses device language throughout, shows selected provider, Codex transport and current route', async () => {
-  const result = await run(['选择服务商', /^anthropic /, '更改服务商路由', /^直连/], { lang: 'zh' });
+  const result = await run(['选择服务商', /^anthropic /, '切换代理', /^直连/], { lang: 'zh' });
   assert.match(result.description, /服务商/);
   assert.match(result.dialogs[0][0], /openai-codex.*当前模型.*继承/s);
-  assert.match(result.dialogs[0][0], /SSE/);
+  assert.doesNotMatch(result.dialogs[0][0], /SSE/);
+  assert.match((await run([], { lang: 'zh', config: shared })).dialogs[0][0], /传输方式.*SSE/);
   assert.match(result.dialogs.at(-1)[0], /anthropic.*直连/s);
   assert.deepEqual(result.config, { profiles: {}, bindings: { anthropic: 'direct' } });
   assert.doesNotMatch(JSON.stringify(result), /Language|Shared proxy|English/);
@@ -110,7 +113,7 @@ test('add by environment selection, bind, unbind and delete with confirmation', 
   const { config, saves, dialogs } = await run([
     profiles, add, 'office', 'Choose environment variable', 'HTTPS_PROXY',
     bind, office, bind, /^Inherit /,
-    profiles, office, remove, false, profiles, office, remove, true,
+    profiles, office, remove, false, remove, true,
   ]);
   assert.equal(saves.length, 4);
   assert.deepEqual(saves[0], { profiles: { office: '$HTTPS_PROXY' }, bindings: {} });
@@ -123,8 +126,8 @@ test('add by environment selection, bind, unbind and delete with confirmation', 
 test('shared edit names affected providers, rejects deletion in use and leaves supplied object intact', async () => {
   const { config, saves, notices, dialogs } = await run([
     profiles, office, remove,
-    profiles, office, edit, enter, 'http://127.0.0.1:7890', false,
-    profiles, office, edit, enter, '$NEW_PROXY', true,
+    edit, enter, 'http://127.0.0.1:7890', false,
+    edit, enter, '$NEW_PROXY', true,
   ], { config: shared });
   assert.equal(saves.length, 1);
   assert.deepEqual(config, { ...shared, profiles: { office: '$NEW_PROXY' } });
@@ -179,6 +182,62 @@ test('Esc exits or returns to the parent menu without saving', async () => {
   }
 });
 
+test('Esc returns one level from add-and-use, rename, address and environment inputs', async () => {
+  const create = /Add and use a new proxy/;
+  const { saves, dialogs } = await run([bind, create, undefined, /^Direct /]);
+  assert.ok(dialogs[3].includes('Direct (bypass proxy)'));
+  assert.equal(saves[0].bindings['openai-codex'], 'direct');
+  const options = { config: shared };
+  const renamed = await run([profiles, office, 'Rename proxy', undefined, 'Rename proxy', 'new name'], options);
+  assert.equal(renamed.config.bindings.anthropic, 'new name');
+  const edited = await run([profiles, office, edit, 'Choose environment variable', 'Enter another variable name',
+    undefined, undefined, enter, undefined, 'Choose environment variable', 'HTTPS_PROXY', true], options);
+  assert.equal(edited.config.profiles.office, '$HTTPS_PROXY');
+  const created = await run([profiles, add, 'one', undefined, undefined, add, 'two', enter, '$NEW']);
+  assert.deepEqual(created.config.profiles, { two: '$NEW' });
+});
+
+test('blocked profile users are named before attempting to read a replacement name', async () => {
+  for (const lang of ['zh', 'en']) {
+    const text = messages(lang);
+    const { notices, dialogs, saves } = await run([text.profiles, office, text.rename], {
+      lang, config: shared, services: { isBlocked: id => id === 'anthropic' },
+    });
+    assert.deepEqual(notices, [[text.unbindBeforeRename('anthropic'), 'warning']]);
+    assert.ok(dialogs[3][0].startsWith(text.details));
+    assert.deepEqual(saves, []);
+  }
+});
+
+test('retry after a concurrent edit unwinds even nested dialogs and never probes the new binding', async () => {
+  for (const nested of [false, true]) {
+    const current = structuredClone(shared);
+    const steps = nested ? [profiles, office, /^Test connection /] : ['Test connection'];
+    const { probes, notices, dialogs } = await run([...steps, 'Test again'], {
+      config: current,
+      services: { read: () => current },
+      onDialog(title) {
+        if (title.startsWith('Connection test')) current.bindings['openai-codex'] = 'direct';
+      },
+    });
+    assert.deepEqual(probes, ['openai-codex']);
+    assert.deepEqual(notices.at(-1), [messages('en').stale, 'warning']);
+    assert.match(dialogs.at(-1)[0], /Proxy manager.*Direct/s);
+  }
+});
+
+test('a configuration change during the probe prevents a stale result page', async () => {
+  const config = structuredClone(shared);
+  const { notices, dialogs } = await run(['Test connection'], { config, services: {
+    async probe() {
+      config.profiles.office = '$NEW';
+      return { origin: 'https://target.example', status: 200, elapsedMs: 3 };
+    },
+  } });
+  assert.deepEqual(notices.at(-1), [messages('en').stale, 'warning']);
+  assert.ok(dialogs.every(([title]) => !title.includes('Connection test')));
+});
+
 test('rejects a proxy URL pasted into the masked name field before it can appear in a label', async () => {
   const text = messages('zh');
   const { notices, saves, dialogs } = await run([text.profiles, text.add, 'https://fake-user:fake-password@fixture.invalid:8080'], { lang: 'zh' });
@@ -219,7 +278,7 @@ test('release a blocked binding and refresh the provider list', async () => {
   } });
   assert.ok(text.blockedRoute);
   assert.ok(dialogs[1].includes(`retired — ${text.blockedRoute}`));
-  assert.deepEqual(dialogs[2].slice(1), [bind, text.chooseProvider, profiles, text.sessionOnly]);
+  assert.deepEqual(dialogs[2].slice(1), [bind, text.chooseProvider, profiles, add, `${text.followNetwork} — ${text.off}`, zoneToggle(text, text.on)]);
   assert.ok(dialogs[2][0].includes(text.blockedRoute));
   assert.deepEqual(dialogs[3].slice(1), [text.inherit]);
   assert.match(dialogs[4][0], /openai-codex/);
@@ -230,25 +289,26 @@ test('release a blocked binding and refresh the provider list', async () => {
 });
 
 test('test route calls selected provider and distinguishes connectivity, HTTP errors and authentication', async () => {
-  assert.deepEqual((await run(['Select provider', /^anthropic /, 'Test route'])).probes, ['anthropic']);
+  assert.deepEqual((await run(['Select provider', /^anthropic /, 'Test connection'])).probes, ['anthropic']);
   for (const [status, outcome] of [[204, /Route reachable/], [404, /HTTP error/], [401, /requires authentication/], [403, /denied access/], [407, /proxy requires authentication/]]) {
-    const { notices } = await run(['Test route'], { services: {
+    const { dialogs } = await run(['Test connection'], { services: {
       probe: async () => ({ origin: 'https://user:secret@target.example:8443/path?a=secret', status, elapsedMs: 12.7 }),
     } });
-    assert.match(notices[1][0], /https:\/\/target\.example:8443/);
-    assert.match(notices[1][0], new RegExp(`HTTP ${status} \\(13 ms\\)`));
-    assert.match(notices[1][0], outcome);
-    assert.doesNotMatch(notices[1][0], /secret|path/);
+    const result = dialogs[1][0];
+    assert.match(result, /https:\/\/target\.example:8443/);
+    assert.match(result, new RegExp(`^Connection test\\nResult: ${status} · [^\\n]+\\nLatency: 13 ms`));
+    assert.match(result, outcome);
+    assert.doesNotMatch(result, /secret|path/);
   }
 });
 
 test('failed probe and save are localized; route stays unchanged', async () => {
-  const { notices, config } = await run(['测试路由', '更改服务商路由', /^直连/], { lang: 'zh', services: {
+  const { notices, dialogs, config } = await run(['测试连接', '返回', '切换代理', /^直连/], { lang: 'zh', services: {
     async probe() { throw Object.assign(Error('secret'), { code: 'PROBE_TIMEOUT' }); },
     save() { throw Object.assign(Error('secret'), { code: 'CONFIG_IO' }); },
   } });
-  assert.match(notices[1][0], /超时/);
-  assert.match(notices[2][0], /配置文件/);
+  assert.match(dialogs[1][0], /超时/);
+  assert.match(notices[1][0], /配置文件/);
   assert.deepEqual(config.bindings, {});
   assert.doesNotMatch(JSON.stringify(notices), /secret|已保存/);
 });
@@ -265,16 +325,100 @@ test('a concurrent config change during a dialog requires a fresh selection', as
 test('the process network can follow and release the selected model from the bilingual menu', async () => {
   for (const lang of ['zh', 'en']) {
     const text = messages(lang);
-    const { saves } = await run([text.sessionOnly, text.sessionFollow], { lang, config: shared });
+    const { saves } = await run([`${text.followNetwork} — ${text.off}`, `${text.followNetwork} — ${text.on}`], { lang, config: shared });
     assert.deepEqual(saves.map(config => config.followModel), [true, false]);
     assert.deepEqual(saves[1].bindings, shared.bindings);
+  }
+});
+
+test('add and use saves a profile and binding together, or neither after cancellation', async () => {
+  const create = /Add and use a new proxy/;
+  const { saves } = await run([bind, create, 'home', enter, '$PROXY']);
+  assert.deepEqual(saves, [{ profiles: { home: '$PROXY' }, bindings: { 'openai-codex': 'home' } }]);
+  assert.deepEqual((await run([bind, create, 'home', enter])).saves, []);
+});
+
+test('rename changes all shared bindings atomically and leaves unrelated settings intact', async () => {
+  const config = { ...shared, followModel: true, followProxyTimezone: false };
+  const { saves } = await run([profiles, office, 'Rename proxy', 'new office'], { config });
+  assert.deepEqual(saves, [{ ...config, profiles: { 'new office': '$MY_PROXY' },
+    bindings: { anthropic: 'new office', 'openai-codex': 'new office' } }]);
+  assert.deepEqual((await run([profiles, office, 'Rename proxy', 'direct'], { config })).saves, []);
+  assert.equal(config.bindings.anthropic, 'office');
+});
+
+test('profile test and retry override the route for the probe only, refresh is explicit when disabled', async () => {
+  const probes = [], lookups = [];
+  const result = await run([profiles, office, 'Test connection — openai-codex', 'Test again', 'Back', /^Refresh location .*ipwho\.is/], {
+    config: { profiles: shared.profiles, bindings: { 'openai-codex': 'direct' }, followProxyTimezone: false },
+    services: {
+      async probe(id, ctx, profile) {
+        probes.push([id, profile]);
+        return { origin: 'https://target.example', status: 200, elapsedMs: 2 };
+      },
+      async loadLocation(name, force) { lookups.push([name, force]); },
+      location: () => lookups.length ? { status: 'ready', country: 'JP', zone: 'Asia/Tokyo' } : { status: 'idle' },
+    },
+  });
+  assert.deepEqual(result.saves, []);
+  assert.deepEqual(probes, [['openai-codex', 'office'], ['openai-codex', 'office']]);
+  assert.deepEqual(lookups, [['office', true]]);
+  assert.match(JSON.stringify(result.dialogs), /Asia\/Tokyo \(UTC\+9\)/);
+});
+
+test('timezone switch defaults on and works independently of network following', async () => {
+  for (const lang of ['zh', 'en']) {
+    const text = messages(lang);
+    const { saves, dialogs } = await run([zoneToggle(text, text.on), zoneToggle(text, text.off)], {
+      lang, config: { ...shared, followModel: true }, services: { location: () => ({ status: 'failed' }) },
+    });
+    assert.ok(dialogs[0][0].includes(text.fallback));
+    assert.deepEqual(saves.map(config => config.followProxyTimezone), [false, true]);
+    assert.ok(saves.every(config => config.followModel === true));
+  }
+});
+
+test('Pi and cached proxy time zones stay distinct when automatic lookup is off', async () => {
+  const current = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zone = current === 'Asia/Tokyo' ? 'Europe/London' : 'Asia/Tokyo';
+  for (const lang of ['en', 'zh']) {
+    const text = messages(lang);
+    const { dialogs } = await run([], { config: { ...shared, followProxyTimezone: false }, lang, mode: 'rpc',
+      services: { location: () => ({ status: 'ready', zone }) } });
+    const heading = dialogs[0][0];
+    assert.ok(heading.includes(`${text.piZone}: ${current}`));
+    assert.ok(heading.includes(`${text.proxyZone}: ${zone}`));
+    assert.ok(heading.includes(text.piTime) && heading.includes(text.proxyTime));
+  }
+});
+
+test('offline preview skips automatic lookups, discloses and allows an explicit refresh', async () => {
+  const loads = [];
+  const { dialogs } = await run(['Select provider', /^anthropic /, profiles, office, /^Refresh location .*ipwho\.is/], {
+    config: shared, mode: 'rpc', services: {
+      offline: () => true,
+      loadLocation: (name, force) => loads.push([name, force]),
+    },
+  });
+  assert.match(dialogs[0][0], /Offline/);
+  assert.match(dialogs[0].at(-1), /Offline.*ipwho\.is/);
+  assert.deepEqual(loads, [['office', true]]);
+});
+
+test('location denial and rate limiting get separate feedback', async () => {
+  for (const [reason, code] of [['denied', '403'], ['limited', '429']]) {
+    const { dialogs } = await run([], { config: shared, services: {
+      location: () => ({ status: 'failed', reason }),
+    } });
+    assert.ok(dialogs[0][0].includes(code));
   }
 });
 
 test('no providers still allows profile management; headless command does no IO', async () => {
   const { dialogs } = await run([], { services: { providers: () => [] } });
   assert.match(dialogs[0][0], /None available/);
-  assert.deepEqual(dialogs[0].slice(1), [profiles, messages('en').sessionOnly]);
+  const text = messages('en');
+  assert.deepEqual(dialogs[0].slice(1), [profiles, add, `${text.followNetwork} — ${text.off}`, zoneToggle(text, text.on)]);
   let handler;
   registerMenu({ registerCommand(_id, spec) { handler = spec.handler; } }, {}, () => 'zh');
   await handler('', { hasUI: false });

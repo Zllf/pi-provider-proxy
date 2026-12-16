@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
 import providerProxy from '../src/extension.js';
+import { messages } from '../src/i18n.js';
 import { connectProxy, listen } from './fixtures/transport/servers.js';
 
 // Like in-process subagents, each session has its own extension instance and
@@ -47,6 +48,78 @@ async function agentDir(t) {
   return dir;
 }
 
+test('the default location request uses the active proxy even with network following off', { timeout: 10000 }, async t => {
+  const dir = await agentDir(t);
+  const offline = process.env.PI_OFFLINE;
+  delete process.env.PI_OFFLINE;
+  t.after(() => { if (offline !== undefined) process.env.PI_OFFLINE = offline; });
+  const requests = [];
+  const observed = Promise.withResolvers();
+  const proxy = createServer();
+  proxy.on('connect', (req, socket) => {
+    requests.push(req.url);
+    socket.end('HTTP/1.1 503 Fixture\r\nConnection: close\r\n\r\n');
+    observed.resolve();
+  });
+  const port = await listen(t, proxy);
+  const config = { profiles: { local: `http://127.0.0.1:${port}` }, bindings: { deepseek: 'local' } };
+  const path = join(dir, 'provider-proxy.json');
+  await writeFile(path, JSON.stringify(config));
+  const runtime = await ModelRuntime.create();
+  const original = http.globalAgent;
+  const parent = await startSession(t, dir, runtime, runtime.getProvider('deepseek').getModels()[0]);
+  await observed.promise;
+  assert.equal(http.globalAgent, original);
+  await writeFile(path, JSON.stringify({ ...config, followProxyTimezone: false }));
+  await parent.session.reload();
+  await parent.close();
+  assert.deepEqual(requests, ['ipwho.is:443']);
+});
+
+test('a sibling switch to direct while a test result is open prevents a mislabeled retry', async t => {
+  const dir = await agentDir(t);
+  let directHits = 0;
+  const target = await listen(t, createServer((_req, res) => { directHits++; res.end(); }));
+  const proxy = await connectProxy(t, target, { deny: true });
+  const config = join(dir, 'provider-proxy.json');
+  const profiles = { office: `http://127.0.0.1:${proxy.port}` };
+  const bind = local => writeFile(config, JSON.stringify({ profiles, bindings: { local }, followProxyTimezone: false }));
+  await bind('office');
+  await writeFile(join(dir, 'models.json'), JSON.stringify({ providers: {
+    local: { baseUrl: `http://127.0.0.1:${target}/v1`, api: 'openai-completions', apiKey: 'fixture', models: [{ id: 'sample' }] },
+  } }));
+  const runtime = await ModelRuntime.create();
+  const parent = await startSession(t, dir, runtime);
+  const child = await startSession(t, dir, runtime);
+  const runner = parent.session.extensionRunner;
+  const text = messages();
+  const notices = [];
+  let step = 0;
+  const ui = {
+    notify(message) { notices.push(message); },
+    async select(title) {
+      switch (step++) {
+        case 0: return text.test;
+        case 1:
+          assert.match(title, /407/);
+          assert.match(title, /office/);
+          await bind('direct');
+          await child.session.reload();
+          return text.retry;
+        case 2:
+          assert.ok(title.includes(text.direct));
+          return;
+        default: assert.fail('Unexpected dialog');
+      }
+    },
+  };
+  await runner.getCommand('proxy').handler('', { ...runner.createContext(), hasUI: true, mode: 'rpc', ui });
+  assert.equal(step, 3);
+  assert.ok(notices.includes(text.stale));
+  assert.equal(proxy.requests.length, 1);
+  assert.equal(directHits, 0);
+});
+
 test('out-of-order subagent shutdown leaves the shared provider routed until the last session exits', { timeout: 30000 }, async t => {
   const dir = await agentDir(t);
   const hits = [];
@@ -61,7 +134,7 @@ test('out-of-order subagent shutdown leaves the shared provider routed until the
     local: { baseUrl: 'http://shared.invalid/v1', api: 'openai-completions', apiKey: 'fixture', models: [{ id: 'sample' }] },
   } }));
   await writeFile(join(dir, 'provider-proxy.json'), JSON.stringify({
-    profiles: { proxy: `http://127.0.0.1:${proxy.port}` }, bindings: { local: 'proxy' },
+    followProxyTimezone: false, profiles: { proxy: `http://127.0.0.1:${proxy.port}` }, bindings: { local: 'proxy' },
   }));
   const runtime = await ModelRuntime.create();
   const parent = await startSession(t, dir, runtime);
@@ -124,7 +197,7 @@ test('reload with a live sibling refreshes bindings without interrupting a reque
   }
   const profiles = { first: await endpoint('first'), second: await endpoint('second') };
   const config = join(dir, 'provider-proxy.json');
-  const configure = bindings => writeFile(config, JSON.stringify({ profiles, bindings }));
+  const configure = bindings => writeFile(config, JSON.stringify({ profiles, bindings, followProxyTimezone: false }));
   await configure({});
   await writeFile(join(dir, 'models.json'), JSON.stringify({ providers: {
     local: { baseUrl: 'http://reload.invalid/v1', api: 'openai-completions', apiKey: 'fixture', models: [{ id: 'sample' }] },
@@ -214,7 +287,7 @@ test('Codex WebSocket handshake and SSE fallback stay on the original route acro
     return `http://127.0.0.1:${proxy.port}`;
   }
   await writeFile(join(dir, 'provider-proxy.json'), JSON.stringify({
-    followModel: true, profiles: { a: await endpoint('a'), b: await endpoint('b') },
+    followModel: true, followProxyTimezone: false, profiles: { a: await endpoint('a'), b: await endpoint('b') },
     bindings: { 'openai-codex': 'a', deepseek: 'b' },
   }));
   await writeFile(join(dir, 'models.json'), JSON.stringify({ providers: {
@@ -241,7 +314,7 @@ test('shared runtime restores ambient routing and keeps the original provider al
   const dir = await agentDir(t);
   const proxy = await connectProxy(t, await listen(t, createServer((_req, res) => res.end('parent'))));
   await writeFile(join(dir, 'provider-proxy.json'), JSON.stringify({
-    followModel: true, profiles: { parent: `http://127.0.0.1:${proxy.port}` },
+    followModel: true, followProxyTimezone: false, profiles: { parent: `http://127.0.0.1:${proxy.port}` },
     bindings: { 'openai-codex': 'parent', deepseek: 'direct' },
   }));
   const runtime = await ModelRuntime.create();

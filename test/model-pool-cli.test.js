@@ -21,7 +21,7 @@ async function runRegistryTurns(t, { proxyPort, providers, auth, turns, scheme =
   await writeFile(join(dir, 'models.json'), JSON.stringify({ providers }));
   if (auth) await writeFile(join(dir, 'auth.json'), JSON.stringify(auth));
   await writeFile(join(dir, 'provider-proxy.json'), JSON.stringify({
-    profiles: { shared: `${scheme}://127.0.0.1:${proxyPort}` },
+    followProxyTimezone: false, profiles: { shared: `${scheme}://127.0.0.1:${proxyPort}` },
     bindings: Object.fromEntries(Object.keys(providers).map(provider => [provider, 'shared'])),
   }));
   const report = join(dir, 'replies.json');

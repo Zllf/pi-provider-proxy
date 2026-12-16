@@ -27,7 +27,7 @@ test('proxy composition preserves a provider registered by another extension', {
     local: { baseUrl: 'http://local.invalid/v1', api: 'openai-completions', apiKey: 'fixture', models: [{ id: 'sample' }] },
   } }));
   await writeFile(join(dir, 'provider-proxy.json'), JSON.stringify({
-    profiles: { proxy: `http://127.0.0.1:${proxy.port}` }, bindings: { local: 'proxy' },
+    followProxyTimezone: false, profiles: { proxy: `http://127.0.0.1:${proxy.port}` }, bindings: { local: 'proxy' },
   }));
   const first = join(dir, 'first.mjs');
   const report = join(dir, 'report.json');

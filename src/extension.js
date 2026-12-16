@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import * as piAi from '@earendil-works/pi-ai';
 import { builtinProviders } from '@earendil-works/pi-ai/providers/all';
 import { ExtensionRunner, getAgentDir } from '@earendil-works/pi-coding-agent';
-import { openConfig, problem } from './config.js';
+import { openConfig, problem, profileRoute } from './config.js';
+import { createSessionTimezone, isOffline } from './session-timezone.js';
 import { parseModelsJson } from './models-config.js';
 import { registerMenu } from './menu.js';
 import { wrapProviderAuth } from './oauth.js';
@@ -98,17 +99,31 @@ function routingFor(registry, pi, reason) {
   }
   const modelRoutes = createModelRoutes(resolveRoute, sessionNetwork);
   const sessionHttp = createSessionHttp();
+  const timezone = createSessionTimezone();
   const sessions = new Map();
 
+  function pruneLocations() {
+    const config = routing.store?.read();
+    const routes = new Set();
+    for (const name of Object.keys(config?.profiles ?? {})) {
+      try { routes.add(profileRoute(config, name)); }
+      catch { /* Unresolved environment references have no cached location. */ }
+    }
+    timezone.prune(routes);
+  }
+
   function applySessionRoute() {
-    const activeProvider = [...sessions.values()].at(-1);
+    const { provider, priority } = [...sessions.values()].at(-1);
+    const config = routing.store?.read();
+    const followZone = config?.followProxyTimezone !== false && !isOffline();
     let route;
-    if (activeProvider && routing.store?.read().followModel) {
-      try { route = resolveRoute(activeProvider); }
+    if (provider && config && (config.followModel || followZone)) {
+      try { route = resolveRoute(provider); }
       catch (error) { route = error; }
     }
-    sessionNetwork.set(route);
-    sessionHttp.set(route);
+    sessionNetwork.set(config?.followModel ? route : undefined);
+    sessionHttp.set(config?.followModel ? route : undefined);
+    timezone.set(followZone ? route : undefined, priority);
   }
 
   function restoreRegistration(api, modelRegistry, id) {
@@ -122,24 +137,27 @@ function routingFor(registry, pi, reason) {
 
   const routing = {
     ...readConfiguration(builtins), builtins, checked, resolveRoute, registrations, registrationOrigins,
-    modelRoutes, blocked, applySessionRoute, restoreRegistration,
+    modelRoutes, blocked, applySessionRoute, restoreRegistration, timezone, pruneLocations,
     reload(api, modelRegistry) {
       // Other runners still hold this object. Replace its snapshot, not their
       // leases, and rebuild registrations over the new effective providers.
       const next = readConfiguration(builtins);
       for (const id of registrations.keys()) restoreRegistration(api, modelRegistry, id);
       Object.assign(routing, next);
+      pruneLocations();
       modelRoutes.refresh();
     },
     select(session, id) {
       // Process defaults follow the most recently selected live session.
       sessions.delete(session);
-      sessions.set(session, id);
+      sessions.set(session, { provider: id, priority: timezone.nextPriority() });
     },
     release(session, pi, modelRegistry) {
-      if (!sessions.delete(session)) return;
+      const selected = [...sessions.keys()].at(-1);
+      if (!sessions.delete(session) || selected !== session) return;
       if (sessions.size) return applySessionRoute();
       runtimes.delete(runtime);
+      timezone.dispose();
       modelRoutes.dispose();
       sessionNetwork.dispose();
       sessionHttp.dispose();
@@ -330,18 +348,33 @@ export default function providerProxy(pi, HostRunner = ExtensionRunner, onCleanu
         routing.restoreRegistration(pi, registry, id);
       }
       configureEarlyListener();
+      routing.pruneLocations();
       routing.applySessionRoute();
     },
     providers: ctx => {
-      selectProvider(ctx.model?.provider, ctx);
+      if (!routing) selectProvider(ctx.model?.provider, ctx);
+      else {
+        ensureRegistrations();
+        checkLiveBindings();
+      }
       return [...new Set([...routing.catalog.keys(), ...routing.blocked])];
     },
+    offline: isOffline,
     isBlocked: id => routing.blocked.has(id),
-    probe: (id, ctx) => {
+    location(name) {
+      return routing.timezone.read(profileRoute(routing.checked().read(), name));
+    },
+    loadLocation(name, force = false) {
+      const config = routing.checked().read();
+      if (!force && (config.followProxyTimezone === false || isOffline())) return;
+      return routing.timezone.refresh(profileRoute(config, name), force);
+    },
+    probe: (id, ctx, profile) => {
       const { blocked, checked } = routing;
       if (blocked.has(id)) throw problem('STALE_BINDING');
       const model = ctx.model?.provider === id ? ctx.model : ctx.modelRegistry.getAll().find(m => m.provider === id);
-      return probeEndpoint(model?.baseUrl, checked().route(id));
+      const route = profile ? profileRoute(checked().read(), profile) : checked().route(id);
+      return probeEndpoint(model?.baseUrl, route);
     },
   });
   configureEarlyListener();

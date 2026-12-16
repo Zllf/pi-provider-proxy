@@ -28,7 +28,8 @@ export function validProfileName(name) {
 
 export function validateConfig(config, isSupported = () => true) {
   if (!isRecord(config) || !isRecord(config.profiles) || !isRecord(config.bindings) ||
-      (Object.hasOwn(config, 'followModel') && typeof config.followModel !== 'boolean')) throw problem('CONFIG_INVALID');
+      (Object.hasOwn(config, 'followModel') && typeof config.followModel !== 'boolean') ||
+      (Object.hasOwn(config, 'followProxyTimezone') && typeof config.followProxyTimezone !== 'boolean')) throw problem('CONFIG_INVALID');
   for (const [name, source] of Object.entries(config.profiles)) {
     if (!validProfileName(name)) throw problem('INVALID_NAME');
     if (typeof source !== 'string') throw problem('INVALID_URL');
@@ -38,13 +39,20 @@ export function validateConfig(config, isSupported = () => true) {
     if (!isSupported(id)) throw problem('UNKNOWN_PROVIDER');
     if (typeof name !== 'string' || (name !== 'direct' && !Object.hasOwn(config.profiles, name))) throw problem('UNKNOWN_PROFILE');
   }
-  return { profiles: { ...config.profiles }, bindings: { ...config.bindings }, ...(config.followModel && { followModel: true }) };
+  return { profiles: { ...config.profiles }, bindings: { ...config.bindings },
+    ...(config.followModel && { followModel: true }),
+    ...(config.followProxyTimezone === false && { followProxyTimezone: false }) };
 }
 
 export function routeFor(config, provider, env = process.env) {
   if (!Object.hasOwn(config.bindings, provider)) return undefined;
   const name = config.bindings[provider];
   if (name === 'direct') return name;
+  return profileRoute(config, name, env);
+}
+
+export function profileRoute(config, name, env = process.env) {
+  if (!Object.hasOwn(config.profiles, name)) throw problem('UNKNOWN_PROFILE');
   const source = config.profiles[name];
   const match = envReference.exec(source);
   if (!match) return proxyUrl(source);

@@ -43,7 +43,7 @@ test('Pi routes usage, compatibility completions and native HTTP through the sel
   await writeFile(join(dir, 'auth.json'), JSON.stringify({ 'openai-codex': {
     type: 'oauth', access, refresh: 'fixture', accountId: 'test', expires: Date.now() + 3600000,
   } }));
-  await writeFile(join(dir, 'provider-proxy.json'), JSON.stringify({ followModel: true,
+  await writeFile(join(dir, 'provider-proxy.json'), JSON.stringify({ followModel: true, followProxyTimezone: false,
     profiles: { first: `socks5h://127.0.0.1:${socks.port}`, second: `http://127.0.0.1:${http.port}` },
     bindings: { 'openai-codex': 'first', other: 'second' },
   }));

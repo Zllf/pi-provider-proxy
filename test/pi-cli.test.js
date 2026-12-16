@@ -48,7 +48,7 @@ test('Pi CLI loads local package and streams through each provider’s own proxy
     ollama: {baseUrl:'http://ollama.test.invalid/v1', api:'openai-completions', apiKey:'fixture', models:[{id:'offline'}]},
   }};
   await writeFile(join(dir, 'models.json'), JSON.stringify(models));
-  await writeFile(join(dir, 'provider-proxy.json'), JSON.stringify({profiles: {s:`socks5h://fixture:local%40password@127.0.0.1:${socks.port}`, h:`http://127.0.0.1:${http.port}`}, bindings:{'openai-codex':'s', google:'h', ollama:'h'}}));
+  await writeFile(join(dir, 'provider-proxy.json'), JSON.stringify({followProxyTimezone:false,profiles: {s:`socks5h://fixture:local%40password@127.0.0.1:${socks.port}`, h:`http://127.0.0.1:${http.port}`}, bindings:{'openai-codex':'s', google:'h', ollama:'h'}}));
   await writeFile(join(dir, 'auth.json'), JSON.stringify({'openai-codex': {type:'oauth',access,refresh:'fixture',expires:Date.now()+3600000,accountId:'test-account'}}));
   const invoke = model => {
     const result = run(process.execPath, [cli, '--offline', '--no-extensions','-e',root,'--no-approve','--no-mcp','--no-tools','--no-session','--model',model,'-p','hello'], {
@@ -75,7 +75,7 @@ test('Pi CLI loads local package and streams through each provider’s own proxy
   // Force Pi itself to refresh a stored subscription, with a proxy that denies CONNECT.
   const refusingProxy = await connectProxy(t, port, { deny: true });
   await writeFile(join(dir, 'auth.json'), JSON.stringify({'openai-codex': {type:'oauth', access, refresh:'expired-fixture', expires:1, accountId:'test-account'}}));
-  await writeFile(join(dir, 'provider-proxy.json'), JSON.stringify({profiles:{h:`http://127.0.0.1:${refusingProxy.port}`},bindings:{'openai-codex':'h'}}));
+  await writeFile(join(dir, 'provider-proxy.json'), JSON.stringify({followProxyTimezone:false,profiles:{h:`http://127.0.0.1:${refusingProxy.port}`},bindings:{'openai-codex':'h'}}));
   await writeFile(join(dir, 'settings.json'), JSON.stringify({retry:{enabled:false}}));
   const count = hits.length;
   await assert.rejects(invoke('openai-codex/gpt-5.4'));
