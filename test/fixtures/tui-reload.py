@@ -17,7 +17,8 @@ except ImportError:
 
 def expect(fd, marker, deadline, failure=None):
     output = b""
-    while marker not in output and (failure is None or failure not in output):
+    markers = marker if isinstance(marker, tuple) else (marker,)
+    while not all(item in output for item in markers) and (failure is None or failure not in output):
         remaining = deadline - time.monotonic()
         if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
             break
@@ -30,7 +31,7 @@ def expect(fd, marker, deadline, failure=None):
         if not chunk:
             break
         output = (output + chunk)[-65536:]
-    if marker not in output:
+    if not all(item in output for item in markers):
         raise RuntimeError(f"expected {marker!r}, last terminal output: {output[-3000:]!r}")
 
 
@@ -40,6 +41,8 @@ def terminate(signum, frame):
 
 
 def main():
+    compact = os.environ.get('PI_TEST_PANEL')
+    rows, cols = map(int, (compact or '40x140').split('x'))
     try:
         pid, fd = pty.fork()
     except (AttributeError, OSError) as error:
@@ -47,12 +50,25 @@ def main():
             sys.exit(77)
         raise
     if pid == 0:
-        fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 140, 0, 0))
+        fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
         os.execv(sys.argv[1], sys.argv[1:])
 
     deadline = time.monotonic() + 30
     try:
         signal.signal(signal.SIGTERM, terminate)
+        if compact:
+            expect(fd, b'ui-ready', deadline)
+            os.write(fd, b'/proxy\r')
+            expect(fd, b'1/7', deadline)
+            os.write(fd, b'jj\r')
+            expect(fd, (b'407', b'PgUp', b'1/'), deadline)
+            os.write(fd, b'\x1b[6~')
+            expect(fd, b'2/', deadline)
+            os.write(fd, b'\x1b[5~')
+            expect(fd, (b'407', b'1/'), deadline)
+            os.write(fd, b'j\r')
+            expect(fd, b'3/7', deadline)
+            return
         expect(fd, b"reload test ready", deadline)
         os.write(fd, b"/observe startup\r")
         expect(fd, b"probe finished startup", deadline)

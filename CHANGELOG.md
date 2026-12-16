@@ -3,6 +3,29 @@
 本项目的重要变更记录在此文件中。版本遵循[语义化版本规范](https://semver.org/lang/zh-CN/)。本更新日志从 0.2.0 开始；更早的历史请参阅 Git 标签和提交记录。\
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org/). This changelog starts with 0.2.0; earlier history is available in the Git tags and commit log.
 
+## [0.4.0] - 2026-12-16
+
+### 升级注意事项 / Upgrade notes
+
+- **时区跟随默认开启，已有配置升级后也会生效。** 扩展通过绑定的代理向 `ipwho.is` 查询所在地，该服务可见代理出口 IP。Pi 进程会使用当前模型代理所在地的时区。\
+  **Time zone following is on by default, including on upgrade.** The extension queries `ipwho.is` through the bound proxy. The service sees the proxy’s exit IP. Pi uses the time zone of the active model’s proxy.
+- 可在 `/proxy` 关闭「时区跟随代理所在地」。如需在首次启动前关闭自动查询，请在 `~/.pi/agent/provider-proxy.json` 顶层设置 `"followProxyTimezone": false`。\
+  Turn off **Follow proxy time zone** in `/proxy`. To disable automatic lookups before first launch, set `"followProxyTimezone": false` at the top level of `~/.pi/agent/provider-proxy.json`.
+
+### 新增 / Added
+
+- `/proxy` 分组面板可查看服务商路由、代理所在地、Pi 实际时区和代理当地时间，支持添加并绑定代理、查看使用情况和重命名。\
+  The grouped `/proxy` dashboard shows provider routes, proxy locations, Pi’s effective time zone and local time at the exit. Create and bind a proxy, review its usage or rename it.
+- 连接测试显示延迟和 HTTP 状态，支持重试和小窗口翻页。可在代理详情中测试其他代理，保留当前绑定。\
+  Connection tests show latency and HTTP status, support retries and page through results on short terminals. Test another proxy from its details without changing the active binding.
+
+### 改进 / Changed
+
+- 菜单支持逐级返回，移动光标时保持高度稳定。长代理名称和地址可分行显示，选中背景覆盖整项。\
+  Esc goes back one level. The menu stays the same height as you move the cursor. Long proxy names and addresses can span two rows with a single selection highlight.
+- 所在地查询结果缓存 6 小时，可手动刷新。离线模式暂停自动查询，网络故障时逐步延长重试间隔，并遵循服务端限流等待时间。\
+  Location results are cached for six hours and can be refreshed manually. Automatic lookups pause in offline mode, back off after network failures and respect rate limits.
+
 ## [0.3.2] - 2026-12-14
 
 ### 修复 / Fixed
@@ -133,6 +156,7 @@ All notable changes to this project are documented here. Versions follow [Semant
 - 切换模型或更新绑定后，将路由变更应用于新请求，同时保留回环连接和显式配置的客户端。\
   Applied route changes to new requests after model switches or binding updates, while preserving loopback connections and explicitly configured clients.
 
+[0.4.0]: https://github.com/Zllf/pi-provider-proxy/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/Zllf/pi-provider-proxy/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/Zllf/pi-provider-proxy/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Zllf/pi-provider-proxy/compare/v0.2.6...v0.3.0

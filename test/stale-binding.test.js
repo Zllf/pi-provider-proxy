@@ -48,7 +48,7 @@ test('Pi blocks changed built-in and custom protocols and still routes a healthy
     google: googleChanged, 'gemini-local': googleChanged, 'gemini-healthy': googleHealthy,
   } }));
   await writeFile(join(dir, 'provider-proxy.json'), JSON.stringify({
-    profiles: { proxy: `http://127.0.0.1:${proxy.port}` },
+    followProxyTimezone: false, profiles: { proxy: `http://127.0.0.1:${proxy.port}` },
     bindings: { openai: 'proxy', local: 'proxy', healthy: 'proxy', google: 'proxy', 'gemini-local': 'proxy', 'gemini-healthy': 'proxy' },
   }));
   await writeFile(join(dir, 'settings.json'), JSON.stringify({ retry: { enabled: false } }));

@@ -23,23 +23,27 @@ pi install npm:@zllf/pi-provider-proxy
 pi update npm:@zllf/pi-provider-proxy
 ```
 
-也可以固定到 GitHub 发布标签，例如 0.3.2 版本：
+也可以固定到 GitHub 发布标签，例如 0.4.0 版本：
 
 ```sh
-pi install git:github.com/Zllf/pi-provider-proxy@v0.3.2
+pi install git:github.com/Zllf/pi-provider-proxy@v0.4.0
 ```
 
 安装或升级后，在已打开的 Pi 会话中执行 `/reload`，再输入 `/proxy`。
 
 ## 使用 `/proxy` 配置
 
-1. 打开「共享代理配置」→「添加配置」，输入一个便于识别的简称，再粘贴完整代理地址，或选择保存该地址的环境变量。
-2. 返回主菜单，在「选择服务商」中选中目标，然后打开「更改服务商路由」：
+1. 打开「选择服务商」查看各服务商的路由。`✓` 表示正在配置的服务商，「当前模型」标记实际会话使用的服务商。选择配置对象会保留当前模型。
+2. 在「切换代理」中选择「添加并使用新代理」，输入简称，再粘贴完整代理地址或选择保存地址的环境变量。也可以选择已有路由。
    - **继承（Pi 默认设置）**：不为该服务商绑定路由，沿用 Pi 原有网络行为。
    - **直连（绕过代理）**：绕过 Pi 的环境代理设置，直接连接目标。
    - **某个共享代理配置**：通过该配置连接目标。
 3. 修改从下一次请求生效；已经开始的回答继续使用原路由直至结束。
-4. 使用「测试路由」向服务商端点发送 `HEAD` 请求。`401` 或 `403` 表示已收到目标站点响应，不代表账号已通过鉴权；`407` 只表示代理要求认证，尚未验证目标站点。
+4. 使用「测试连接」向服务商端点发送 `HEAD` 请求。结果页会显示延迟、状态码，支持重新测试。`401` 或 `403` 表示已收到目标站点响应。`407` 表示代理要求认证，尚未验证目标站点。
+
+用 ↑↓ 或 j/k 移动，Enter 选择，Esc 逐级返回。空间不足时用 PgUp / PgDn 翻阅测试结果。菜单打开期间若共享配置变化，测试会提示重新选择，防止用旧名称展示新路由的结果。
+
+主菜单「添加代理」仅保存配置。「我的代理」可查看绑定、重命名、修改地址或删除。重命名同步更新所有绑定。如果有服务商因协议变更而被拦截，请先为该服务商选择「继承」解除绑定。详情页可通过该代理测试所选服务商，测试期间保留原绑定。
 
 共享配置可以被多个服务商复用。正在使用的配置必须先解除绑定才能删除。若另一个 Pi 进程修改了配置，当前会话会要求执行 `/reload`，避免覆盖其他进程的修改。共享同一个 `ModelRuntime` 的会话共用配置，在任一会话执行 `/reload` 即可刷新；已开始的请求继续使用原路由。
 
@@ -89,15 +93,25 @@ URL 用户信息中的特殊字符应按 URL 规则编码，例如将密码中�
 选择 `openai-codex` 可复用 Pi `/login` 保存的订阅凭据。绑定路由后：
 
 - 未开启网络跟随时，Codex 使用 SSE。
-- 开启「Pi 网络跟随当前模型」后，若请求开始时进程默认路由与 Codex 的绑定一致，Codex 优先使用 WebSocket，并在需要时回退到 SSE。即使子会话在握手前切换了路由，握手和回退请求仍走原绑定。若请求开始时默认网络正跟随其他路由，Codex 使用 SSE。
+- 开启「网络跟随当前模型」后，若请求开始时进程默认路由与 Codex 的绑定一致，Codex 优先使用 WebSocket，并在需要时回退到 SSE。即使子会话在握手前切换了路由，握手和回退请求仍走原绑定。若请求开始时默认网络正跟随其他路由，Codex 使用 SSE。
 - Pi 进程内的登录换票和令牌续期也走该 Provider 的路由。
 - 系统浏览器中的授权页面仍使用浏览器自己的网络设置。
 
 对于支持 OAuth 的其他内置 Provider，绑定路由同样应用于 Pi 进程内的登录和令牌续期。
 
+## 时区跟随代理所在地
+
+**默认开启，已有配置升级后也生效。** 当前模型绑定代理时，扩展会通过该代理向 `https://ipwho.is/` 发起 HTTPS 请求。服务会看到代理出口 IP。查询请求不携带模型凭据或会话内容。查看其他服务商或代理详情时也会按需查询该代理的所在地。要在首次启动前关闭自动查询，可在 `~/.pi/agent/provider-proxy.json` 顶层设置 `"followProxyTimezone": false`。关闭后仍可在代理详情中手动刷新所在地。
+
+- `pi --offline` 或设置 `PI_OFFLINE=1`、`true`、`yes` 时暂停自动查询，保留手动刷新。此时手动查询只更新代理信息，Pi 保持原时区。
+- 面板分别显示 Pi 实际时区、当前时间和代理出口的估计所在地、时区及当地时间。单次查询限时 3 秒，成功结果在内存缓存 6 小时。动态出口变化后可选择「刷新所在地信息」。
+- 网络故障后从 1 分钟开始逐次延长重试间隔，最长 1 小时。所在地服务返回 403 后暂停自动重试，可手动刷新。返回 429 后自动和手动查询都要等待 `Retry-After` 指定的时间。未给出有效等待时间时默认等待 24 小时。
+- 「时区跟随代理所在地」独立于网络跟随。Pi 进程的 `TZ` 跟随活跃模型的代理。切换到直连或继承、关闭开关、查询失败或最后一个会话退出时恢复原值。
+- 同一进程的会话共用时区，新建子进程通常会继承。其他代理详情中的当地时间仅供查看。系统时区、外部浏览器、UTC 时间戳和已缓存的时间格式化对象不受影响。服务端如何展示登录时间由服务端决定。
+
 ## Pi 网络跟随当前模型
 
-该开关**默认关闭**。关闭时，Provider 绑定用于模型请求以及上述 Codex 登录和续期，但不会改变其他同进程请求的默认网络路径。如果希望额度查询、自动命名等扩展请求也使用当前模型的出口，可在 `/proxy` 中开启「Pi 网络跟随当前模型」。
+该开关**默认关闭**。关闭时，Provider 绑定用于模型请求以及上述 Codex 登录和续期，但不会改变其他同进程请求的默认网络路径。如果希望额度查询、自动命名等扩展请求也使用当前模型的出口，可在 `/proxy` 中开启「网络跟随当前模型」。
 
 开启后，以下使用进程默认网络设置的请求会跟随当前 Provider 的路由：
 
@@ -190,23 +204,27 @@ Upgrade an existing installation:
 pi update npm:@zllf/pi-provider-proxy
 ```
 
-You can also pin a GitHub release tag, for example version 0.3.2:
+You can also pin a GitHub release tag, for example version 0.4.0:
 
 ```sh
-pi install git:github.com/Zllf/pi-provider-proxy@v0.3.2
+pi install git:github.com/Zllf/pi-provider-proxy@v0.4.0
 ```
 
 After installing or upgrading, run `/reload` in an open Pi session, then enter `/proxy`.
 
 ### Configure with `/proxy`
 
-1. Open **Shared proxy profiles** → **Add profile**, enter a memorable label, then paste a complete proxy URL or choose an environment variable containing one.
-2. Return to the main menu, use **Select provider**, then open **Change provider route**:
+1. Open **Select provider** to see each route. `✓` marks the provider being edited. **Active model** identifies the provider in use. Selecting a provider here keeps the active model unchanged.
+2. Open **Switch proxy** → **Add and use a new proxy**. Enter a name, then paste the complete proxy URL or select an environment variable. You can also select an existing route.
    - **Inherit (Pi default)**: remove the provider binding and keep Pi's existing network behavior.
    - **Direct (bypass proxy)**: connect directly, bypassing Pi's environment proxy settings.
    - **A shared profile**: connect through that proxy profile.
 3. Changes apply to the next request. Responses already in progress keep their original route until they finish.
-4. Use **Test route** to send a `HEAD` request to the provider endpoint. `401` or `403` proves that the target returned a response, not that account authentication succeeded. `407` only means that the proxy requested authentication; target connectivity remains unverified.
+4. Use **Test connection** to send a `HEAD` request to the provider endpoint. The results show latency and HTTP status and let you retry. `401` or `403` means the target responded. `407` means the proxy requires authentication and target connectivity remains unverified.
+
+Use ↑↓ or j/k to move, Enter to select and Esc to go back one level. Use PgUp / PgDn to page through test results on short terminals. If shared settings change, the menu asks you to reselect the route before testing again.
+
+**Add proxy** saves a profile without binding it. **My proxies** shows usage and lets you rename, edit or delete profiles. Renaming updates every binding. If a protocol change has blocked a provider, select **Inherit** for that provider before renaming its profile. Testing a profile against the selected provider leaves its existing binding in place.
 
 A shared profile can serve multiple providers. Unbind a profile before deleting it. If another Pi process changes the settings, the current session asks you to run `/reload` rather than overwriting those changes. Sessions sharing a `ModelRuntime` share their settings. Running `/reload` in any of them refreshes the settings for all of them without rerouting requests already in progress.
 
@@ -256,15 +274,25 @@ Run `/reload` after changing a provider protocol. To prevent requests from using
 Select `openai-codex` to reuse the subscription credentials saved by Pi `/login`. With a managed route:
 
 - Codex uses SSE while network following is off.
-- With **Pi network follows active model** enabled, Codex prefers WebSocket and falls back to SSE if the process default matches its bound route at request start. Both the handshake and fallback use that binding even if a subagent changes the default before the connection opens. If the default already differs at request start, Codex uses SSE.
+- With **Follow active model network** enabled, Codex prefers WebSocket and falls back to SSE if the process default matches its bound route at request start. Both the handshake and fallback use that binding even if a subagent changes the default before the connection opens. If the default already differs at request start, Codex uses SSE.
 - Login token exchange and token refresh inside the Pi process also use that provider route.
 - Authorization pages in the system browser still use the browser's own network settings.
 
 For other built-in providers that support OAuth, the bound route also applies to in-process login and token refresh.
 
+### Follow proxy time zone
+
+**On by default, including upgrades.** When the active model uses a proxy, the extension queries `https://ipwho.is/` through that proxy. The service sees the exit IP. The lookup excludes model credentials and session content. Viewing another provider or proxy’s details also looks up its location as needed. To disable automatic requests before first launch, set `"followProxyTimezone": false` at the top level of `~/.pi/agent/provider-proxy.json`. You can still refresh a location manually in the profile details.
+
+- `pi --offline` and `PI_OFFLINE` values `1`, `true` and `yes` pause automatic queries. Explicit refreshes still update the displayed proxy information while keeping Pi’s original time zone.
+- The panel separates Pi’s effective time zone and clock from the proxy’s estimated location, time zone and local time. Lookups time out after three seconds. Successful results stay in memory for six hours. Use **Refresh location** after an exit IP changes.
+- After network failures the retry delay doubles from one minute to a maximum of one hour. A 403 from the location service pauses automatic retries until a manual refresh. After a 429, automatic and manual queries wait for `Retry-After`, defaulting to 24 hours when no valid delay is supplied.
+- This switch works independently of network following. The Pi process sets `TZ` based on the active model’s proxy. Direct or inherited routing, disabling the switch, lookup failure and final session shutdown restore the original value.
+- Sessions in one process share a time zone. New child processes usually inherit it. Viewing another proxy’s local time leaves the active model’s time zone in place. The OS, external browsers, UTC timestamps and existing cached formatters keep their settings. Remote services control how they display login times.
+
 ### Pi network follows active model
 
-This option is **off by default**. While off, provider bindings cover model requests and the Codex login and refresh operations described above, but do not change the default network path for other same-process requests. Enable **Pi network follows active model** in `/proxy` when extension requests such as quota checks or automatic naming should also use the active model's egress route.
+This option is **off by default**. While off, provider bindings cover model requests and the Codex login and refresh operations described above, but do not change the default network path for other same-process requests. Enable **Follow active model network** in `/proxy` when extension requests such as quota checks or automatic naming should also use the active model's egress route.
 
 When enabled, requests using process defaults follow the active provider route:
 

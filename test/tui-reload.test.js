@@ -57,6 +57,35 @@ export default function (pi) {
   } });
 }`;
 
+for (const [size, flags, offline] of [['10x30', ['--offline'], ''], ['12x50', [], '1']]) {
+  test(`TUI ${size} shows the 407 verdict and page controls without automatic lookups`, {
+    skip: process.platform === 'win32' && 'requires a POSIX PTY', timeout: 45000,
+  }, async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'pi-tui-panel-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const proxy = await connectProxy(t, 0, { deny: true });
+    const fixture = join(dir, 'ready.mjs');
+    await writeFile(fixture, `export default pi => pi.on('session_start', (_e, ctx) => ctx.ui.notify('ui-ready', 'info'));`);
+    await writeFile(join(dir, 'models.json'), JSON.stringify({
+      providers: { deepseek: { baseUrl: 'http://127.0.0.1:8888/v1', apiKey: 'fixture' } },
+    }));
+    await writeFile(join(dir, 'provider-proxy.json'), JSON.stringify({
+      profiles: { local: `http://127.0.0.1:${proxy.port}` }, bindings: { deepseek: 'local' },
+    }));
+    try {
+      await run('python3', [driver, process.execPath, cli, ...flags, '--no-session', '--no-approve',
+        '--no-extensions', '-e', root, '-e', fixture, '--no-mcp', '--no-tools', '--model', 'deepseek/deepseek-flash'], {
+        cwd: dir, timeout: 35000, env: { PATH: process.env.PATH, HOME: dir, PI_CODING_AGENT_DIR: dir,
+          TERM: 'xterm-256color', LANG: 'C', PI_TEST_PANEL: size, PI_OFFLINE: offline },
+      });
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 77) return t.skip('requires Python 3 with POSIX PTY support');
+      throw error;
+    }
+    assert.deepEqual(proxy.requests.map(request => request.authority), ['127.0.0.1:8888']);
+  });
+}
+
 test('TUI /reload refreshes the session proxy and releases removed model bindings', {
   skip: process.platform === 'win32' && 'requires a POSIX PTY', timeout: 45000,
 }, async t => {
@@ -81,6 +110,7 @@ test('TUI /reload refreshes the session proxy and releases removed model binding
     providers: { deepseek: { baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: 'fixture' } },
   }));
   await writeFile(join(dir, 'provider-proxy.json'), JSON.stringify({
+    // --offline suppresses the default geolocation lookup, while explicit probes still work.
     followModel: true, profiles: { test: `http://127.0.0.1:${modelProxy.port}` }, bindings: { deepseek: 'test' },
   }));
 
