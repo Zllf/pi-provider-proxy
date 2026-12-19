@@ -10,6 +10,14 @@ import { retryConnector } from './connection-retry.js';
 export const SOCKS_HANDSHAKE_TIMEOUT_MS = 20_000;
 const modelPoolOptions = { connections: 4, keepAliveTimeout: 90_000, keepAliveMaxTimeout: 90_000 };
 
+// Match Pi's HTTP/1.1-only dispatcher. Undici 8 enables h2 by default, and
+// custom connectors and both ProxyAgent TLS hops negotiate ALPN independently.
+const http1Tls = { rejectUnauthorized: true, allowH2: false };
+
+export function buildHttp1Connector() {
+  return buildConnector(http1Tls);
+}
+
 export function lookupDestination(lookup, host, signal) {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -115,7 +123,7 @@ function secureSocket(tlsConnect, options, socket, signal) {
 }
 
 function directConnector() {
-  const tlsConnect = buildConnector({ rejectUnauthorized: true });
+  const tlsConnect = buildHttp1Connector();
   return (options, callback) => {
     (async () => {
       const signal = options.signal;
@@ -149,7 +157,7 @@ function socksConnector(url) {
     userId: decodeURIComponent(url.username),
     password: decodeURIComponent(url.password),
   };
-  const tlsConnect = buildConnector({ rejectUnauthorized: true });
+  const tlsConnect = buildHttp1Connector();
 
   async function tunnel({ hostname, port, protocol }, signal) {
     let host = hostname;
@@ -180,7 +188,7 @@ function socksConnector(url) {
 }
 
 export function createRouteDispatcher(route, retrySocksTimeout = false, modelPool = false) {
-  const poolOptions = modelPool ? modelPoolOptions : {};
+  const poolOptions = { allowH2: false, ...(modelPool && modelPoolOptions) };
   const demand = createConnectionDemand();
   let dispatcher;
   function factory(origin, options) {
@@ -215,9 +223,10 @@ export function createRouteDispatcher(route, retrySocksTimeout = false, modelPoo
     // ProxyAgent passes even an IP literal as SNI. Let the connector derive SNI
     // from the proxy host, omitting it for IPs while TLS still verifies their SAN.
     clientFactory: (origin, { connect }) => new Pool(origin, {
+      allowH2: false,
       connect: (options, callback) => connect({ ...options, servername: undefined }, callback),
     }),
-    proxyTls: { rejectUnauthorized: true }, requestTls: { rejectUnauthorized: true },
+    proxyTls: http1Tls, requestTls: http1Tls,
   });
   return demand.attach(dispatcher);
 }

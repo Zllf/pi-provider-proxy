@@ -9,7 +9,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { inspect, promisify } from 'node:util';
 import { createSessionHttp } from '../src/session-http.js';
-import { connectProxy, listen, socksProxy } from './fixtures/transport/servers.js';
+import { connectProxy, listen, recordAlpnOffers, socksProxy } from './fixtures/transport/servers.js';
 
 const deadline = { timeout: 15_000 };
 const certPath = new URL('./fixtures/transport/localhost-cert.pem', import.meta.url);
@@ -265,9 +265,10 @@ test('route changes and disposal keep an existing response alive and respect rep
   assert.equal(proxy.requests.length, 1);
 });
 
-test('HTTPS proxy verifies the proxy certificate and ignores ambient proxy routing', deadline, async t => {
+test('native CONNECT offers only HTTP/1.1, verifies the HTTPS proxy and ignores ambient proxy routing', deadline, async t => {
   const dst = await origin(t);
-  const proxy = await connectProxy(t, dst.port, { tls });
+  const offers = [];
+  const proxy = await connectProxy(t, dst.port, { tls: { ...tls, ALPNCallback: recordAlpnOffers(offers) } });
   const envProxy = await connectProxy(t, dst.port, { deny: true });
   const envUrl = `http://127.0.0.1:${envProxy.port}`;
   const script = `import http from 'node:http'; import { once } from 'node:events';
@@ -285,6 +286,7 @@ test('HTTPS proxy verifies the proxy certificate and ignores ambient proxy routi
     });
   }
   assert.equal((await child(`https://localhost:${proxy.port}`)).stdout, 'origin');
+  assert.deepEqual(offers, [['http/1.1']]);
   await assert.rejects(child(`https://127.0.0.1:${proxy.port}`), /proxy connection failed/i);
   assert.equal((await child('direct')).stdout, 'origin');
   assert.equal(envProxy.requests.length, 0);

@@ -3,10 +3,10 @@ import { addAbortListener, once } from 'node:events';
 import http from 'node:http';
 import https from 'node:https';
 import { isIP } from 'node:net';
-import { buildConnector, Client } from 'undici';
+import { Client } from 'undici';
 import { retryConnection } from './connection-retry.js';
 import { isLoopbackHost } from './local-target.js';
-import { openSocks, SOCKS_HANDSHAKE_TIMEOUT_MS, socksFailure, validateProxyUrl } from './transport.js';
+import { buildHttp1Connector, openSocks, SOCKS_HANDSHAKE_TIMEOUT_MS, socksFailure, validateProxyUrl } from './transport.js';
 
 const handshakeTimeout = 10_000;
 const connectionOptions = Symbol('session connection options');
@@ -18,7 +18,7 @@ function httpTunnel(proxy) {
     headers['proxy-authorization'] = `Basic ${Buffer.from(basic).toString('base64')}`;
   }
   // The CONNECT Host header names the destination. Verify outer TLS against the proxy.
-  const connect = buildConnector({ rejectUnauthorized: true });
+  const connect = buildHttp1Connector();
   return async ({ host, port }, signal) => {
     const authority = `${isIP(host) === 6 ? `[${host}]` : host}:${port}`;
     // A successful CONNECT detaches the socket from this one-use client.
