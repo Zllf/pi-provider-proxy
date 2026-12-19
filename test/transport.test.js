@@ -9,7 +9,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { inspect, promisify } from 'node:util';
 import { createTransport, lookupDestination, validateProxyUrl } from '../src/transport.js';
-import { connectProxy, listen, socksProxy } from './fixtures/transport/servers.js';
+import { connectProxy, listen, recordAlpnOffers, socksProxy } from './fixtures/transport/servers.js';
 
 const transportModule = new URL('../src/transport.js', import.meta.url).href;
 const cert = new URL('./fixtures/transport/localhost-cert.pem', import.meta.url);
@@ -224,6 +224,25 @@ test('direct bypasses environment proxy settings and proxy routes ignore NO_PROX
   assert.equal(await childFetch(`http://127.0.0.1:${proxy.port}`, url, { ...env, NO_PROXY: '*', no_proxy: '*' }), 'origin');
   assert.equal(envProxy.requests.length, 0);
   assert.equal(proxy.requests.length, 1);
+});
+
+test('model POSTs offer only HTTP/1.1 to the origin and the HTTPS proxy', deadline, async t => {
+  const tls = { cert: await readFile(cert), key: await readFile(key) };
+  const originOffers = [], proxyOffers = [];
+  const dst = await origin(t, { ...tls, ALPNCallback: recordAlpnOffers(originOffers) });
+  const plain = await connectProxy(t, dst.port);
+  const secure = await connectProxy(t, dst.port, { tls: { ...tls, ALPNCallback: recordAlpnOffers(proxyOffers) } });
+  const socks = await socksProxy(t, dst.port);
+  const routes = [
+    'direct', `http://127.0.0.1:${plain.port}`, `https://localhost:${secure.port}`,
+    `socks5://127.0.0.1:${socks.port}`, `socks5h://127.0.0.1:${socks.port}`,
+  ];
+  const env = { NODE_EXTRA_CA_CERTS: fileURLToPath(cert) };
+  for (const route of routes) {
+    assert.equal(await childFetch(route, `https://localhost:${dst.port}/v1`, env, true), 'origin');
+    assert.deepEqual(originOffers.splice(0), [['http/1.1']], route);
+  }
+  assert.deepEqual(proxyOffers, [['http/1.1']]);
 });
 
 test('verify the TLS identity of the HTTPS proxy and the tunneled origin', deadline, async t => {

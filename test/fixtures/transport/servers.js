@@ -21,6 +21,14 @@ export async function listen(t, server) {
   return server.address().port;
 }
 
+// Complete the request over HTTP/1.1 while recording whether the client also offered h2.
+export function recordAlpnOffers(offers) {
+  return ({ protocols }) => {
+    offers.push(protocols);
+    return 'http/1.1';
+  };
+}
+
 function forward(client, port, ready) {
   // Every fixture tunnel ends at a test-owned loopback server.
   const target = net.connect(port, '127.0.0.1', () => {

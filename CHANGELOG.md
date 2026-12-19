@@ -3,6 +3,13 @@
 本项目的重要变更记录在此文件中。版本遵循[语义化版本规范](https://semver.org/lang/zh-CN/)。本更新日志从 0.2.0 开始；更早的历史请参阅 Git 标签和提交记录。\
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org/). This changelog starts with 0.2.0; earlier history is available in the Git tags and commit log.
 
+## [0.4.1] - 2026-12-19
+
+### 修复 / Fixed
+
+- 扩展管理的直连和代理请求改为默认使用 HTTP/1.1，与 Pi 保持一致，避免模型请求因协商 HTTP/2 而出现 `NGHTTP2_PROTOCOL_ERROR`。Node.js 原生 `https` 客户端显式设置的 `ALPNProtocols` 不受影响。\
+  Managed direct and proxied requests now default to HTTP/1.1 to match Pi and avoid `NGHTTP2_PROTOCOL_ERROR` on model requests. Explicit `ALPNProtocols` settings in the native Node.js `https` client are unchanged.
+
 ## [0.4.0] - 2026-12-16
 
 ### 升级注意事项 / Upgrade notes
@@ -156,6 +163,7 @@ All notable changes to this project are documented here. Versions follow [Semant
 - 切换模型或更新绑定后，将路由变更应用于新请求，同时保留回环连接和显式配置的客户端。\
   Applied route changes to new requests after model switches or binding updates, while preserving loopback connections and explicitly configured clients.
 
+[0.4.1]: https://github.com/Zllf/pi-provider-proxy/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Zllf/pi-provider-proxy/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/Zllf/pi-provider-proxy/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/Zllf/pi-provider-proxy/compare/v0.3.0...v0.3.1

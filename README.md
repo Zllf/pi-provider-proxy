@@ -23,10 +23,10 @@ pi install npm:@zllf/pi-provider-proxy
 pi update npm:@zllf/pi-provider-proxy
 ```
 
-也可以固定到 GitHub 发布标签，例如 0.4.0 版本：
+也可以固定到 GitHub 发布标签，例如 0.4.1 版本：
 
 ```sh
-pi install git:github.com/Zllf/pi-provider-proxy@v0.4.0
+pi install git:github.com/Zllf/pi-provider-proxy@v0.4.1
 ```
 
 安装或升级后，在已打开的 Pi 会话中执行 `/reload`，再输入 `/proxy`。
@@ -154,6 +154,8 @@ export MY_PROXY='socks5h://user:password@proxy.example:1080'
 
 ## 连接行为
 
+- 扩展管理的直连和代理请求默认使用 HTTP/1.1，与 Pi 一致。模型请求和到 HTTPS 代理的连接只协商 HTTP/1.1。选择「继承」时保留 Pi 原有网络行为。
+- 开启「网络跟随当前模型」后，如果调用方使用 Node.js 原生 `https` 客户端并显式设置了 `ALPNProtocols`，扩展会保留该设置，用于与目标站点协商协议。
 - 共享同一个 `ModelRuntime` 的 Pi 会话共用每个 Provider 的代理注册和连接池。子会话退出不会关闭其他会话仍在使用的路由。每个目标站点最多并发使用 4 条连接，空闲连接最长保留 90 秒，实际时长取决于上游。
 - 更换路由后，新请求使用新连接；已开始的流继续使用旧连接，结束后旧连接会被关闭。
 - SOCKS5 建连时限为 20 秒，调用方可以设置更短的请求期限。
@@ -204,10 +206,10 @@ Upgrade an existing installation:
 pi update npm:@zllf/pi-provider-proxy
 ```
 
-You can also pin a GitHub release tag, for example version 0.4.0:
+You can also pin a GitHub release tag, for example version 0.4.1:
 
 ```sh
-pi install git:github.com/Zllf/pi-provider-proxy@v0.4.0
+pi install git:github.com/Zllf/pi-provider-proxy@v0.4.1
 ```
 
 After installing or upgrading, run `/reload` in an open Pi session, then enter `/proxy`.
@@ -335,6 +337,8 @@ Environment variables are not encrypted storage: process environments, shell his
 
 ### Connection behavior
 
+- Managed direct and proxied requests default to HTTP/1.1, just like Pi. Model requests and connections to HTTPS proxies negotiate only HTTP/1.1. **Inherit** keeps Pi’s original network behavior.
+- With **Follow active model network** enabled, the native Node.js `https` client still uses any `ALPNProtocols` you explicitly set when negotiating with the destination server.
 - Pi sessions sharing a `ModelRuntime` reuse one proxy registration and connection pool per provider. Closing a subagent leaves routes used by other live sessions intact. Each target origin uses at most 4 concurrent connections, and idle connections are retained for up to 90 seconds, subject to upstream behavior.
 - After a route change, new requests use new connections. Existing streams finish on their old connections, which are then closed.
 - The SOCKS5 connection timeout is 20 seconds; callers can impose shorter request deadlines.
