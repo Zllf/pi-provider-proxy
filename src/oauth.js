@@ -65,10 +65,22 @@ function loginOptions(providerId, options) {
   return result;
 }
 
+// The worker selects an issuer by built-in ID. Pi may compose toAuth or
+// another extension may copy our wrapper. Neither may change the issuer.
+const origins = globalThis[Symbol.for('@zllf/pi-provider-proxy.oauth-origins.v1')] ??= new WeakMap();
+const original = method => origins.get(method) ?? method;
+
+export function hasTrustedOAuth(runtime, provider) {
+  const oauth = provider.auth.oauth;
+  if (!oauth) return true;
+  const stock = runtime.defaultBuiltins?.get(provider.id)?.auth.oauth;
+  return stock && original(oauth.login) === stock.login && original(oauth.refresh) === stock.refresh;
+}
+
 /** Wrap a native ProviderAuth while keeping its OAuth network in a private worker. */
-export function wrapProviderAuth(auth, providerId, getRoute) {
+export function wrapProviderAuth(auth, providerId, getRoute, checkCredential) {
   const oauth = auth.oauth;
-  return {
+  const wrapped = {
     ...auth,
     oauth: {
       ...oauth,
@@ -78,12 +90,21 @@ export function wrapProviderAuth(auth, providerId, getRoute) {
         return runScoped('login', providerId, route, { loginOptions: loginOptions(providerId, options) }, interaction.signal, interaction);
       },
       refresh(credential, signal) {
+        checkCredential?.(credential);
         const route = getRoute();
         if (route === undefined) return oauth.refresh(credential, signal);
         return runScoped('refresh', providerId, route, credential, signal);
       },
     },
   };
+  // An unexpired access token bypasses refresh entirely.
+  if (checkCredential) wrapped.oauth.toAuth = credential => {
+    checkCredential(credential);
+    return oauth.toAuth(credential);
+  };
+  origins.set(wrapped.oauth.login, original(oauth.login));
+  origins.set(wrapped.oauth.refresh, original(oauth.refresh));
+  return wrapped;
 }
 
 export function wrapCodexAuth(auth, getRoute) {

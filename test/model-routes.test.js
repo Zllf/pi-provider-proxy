@@ -24,6 +24,33 @@ async function endpoint(t, name) {
   return { route: `socks5h://127.0.0.1:${proxy.port}`, sockets };
 }
 
+test('a retained delegate can only reuse the same live request, provider and runtime', async t => {
+  const runtime = {};
+  const previous = createModelRoutes(() => 'direct', undefined, runtime);
+  const unrelated = createModelRoutes(() => 'direct');
+  const active = createModelRoutes(() => 'direct', undefined, runtime);
+  t.after(() => active.dispose());
+  const delegate = (_model, _context, options) => options.fetch;
+  const retained = previous.wrapOperation('local', delegate);
+  const otherId = previous.wrapOperation('other', delegate);
+  const otherRuntime = unrelated.wrapOperation('local', delegate);
+  previous.dispose();
+  unrelated.dispose();
+  const after = Promise.withResolvers();
+  let delayed;
+  const request = active.wrapOperation('local', async (model, context, options) => {
+    const call = fn => fn(model, context, options);
+    assert.equal(call(retained), options.fetch);
+    assert.throws(() => call(otherId), /session is closed/);
+    assert.throws(() => call(otherRuntime), /session is closed/);
+    assert.throws(() => retained(model, context, { fetch: globalThis.fetch }), /session is closed/);
+    delayed = after.promise.then(() => call(retained));
+  });
+  await request(model, {});
+  after.resolve();
+  await assert.rejects(delayed, /session is closed/);
+});
+
 test('route change lets a running SDK finish on its old transport, then closes its sockets', { timeout: 8000 }, async t => {
   const a = await endpoint(t, 'first');
   const b = await endpoint(t, 'second');

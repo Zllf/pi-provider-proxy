@@ -7,7 +7,7 @@
 ## 环境要求
 
 - Node.js 22.19.0 或更高版本。
-- Pi；当前版本已在 Pi 1.10.0 上验证。
+- Pi `^1.7.0`，已在 Pi 1.7.0、1.10.0 和 1.11.0 上验证。要在 `models.json` 中声明分类或图片模型，请使用 Pi 1.11.0 或更高版本。
 
 ## 安装与升级
 
@@ -23,10 +23,10 @@ pi install npm:@zllf/pi-provider-proxy
 pi update npm:@zllf/pi-provider-proxy
 ```
 
-也可以固定到 GitHub 发布标签，例如 0.4.1 版本：
+也可以固定到 GitHub 发布标签，例如 0.5.0 版本：
 
 ```sh
-pi install git:github.com/Zllf/pi-provider-proxy@v0.4.1
+pi install git:github.com/Zllf/pi-provider-proxy@v0.5.0
 ```
 
 安装或升级后，在已打开的 Pi 会话中执行 `/reload`，再输入 `/proxy`。
@@ -39,13 +39,15 @@ pi install git:github.com/Zllf/pi-provider-proxy@v0.4.1
    - **直连（绕过代理）**：绕过 Pi 的环境代理设置，直接连接目标。
    - **某个共享代理配置**：通过该配置连接目标。
 3. 修改从下一次请求生效；已经开始的回答继续使用原路由直至结束。
-4. 使用「测试连接」向服务商端点发送 `HEAD` 请求。结果页会显示延迟、状态码，支持重新测试。`401` 或 `403` 表示已收到目标站点响应。`407` 表示代理要求认证，尚未验证目标站点。
+4. 使用「测试连接」向服务商端点发送 `HEAD` 请求；仅包含分类或图片模型的服务商也可以测试。测试只请求一个端点，按当前模型、首个聊天模型、首个分类模型、首个图片模型的顺序选取。结果页会显示延迟、状态码，支持重新测试。`401` 或 `403` 表示已收到目标站点响应。`407` 表示代理要求认证，尚未验证目标站点。
 
 用 ↑↓ 或 j/k 移动，Enter 选择，Esc 逐级返回。空间不足时用 PgUp / PgDn 翻阅测试结果。菜单打开期间若共享配置变化，测试会提示重新选择，防止用旧名称展示新路由的结果。
 
 主菜单「添加代理」仅保存配置。「我的代理」可查看绑定、重命名、修改地址或删除。重命名同步更新所有绑定。如果有服务商因协议变更而被拦截，请先为该服务商选择「继承」解除绑定。详情页可通过该代理测试所选服务商，测试期间保留原绑定。
 
 共享配置可以被多个服务商复用。正在使用的配置必须先解除绑定才能删除。若另一个 Pi 进程修改了配置，当前会话会要求执行 `/reload`，避免覆盖其他进程的修改。共享同一个 `ModelRuntime` 的会话共用配置，在任一会话执行 `/reload` 即可刷新；已开始的请求继续使用原路由。
+
+如果 `~/.pi/agent/provider-proxy.json` 存在但无法读取或校验失败，扩展会临时拦截**所有模型请求**。修复文件后执行 `/reload` 即可恢复。
 
 ## 代理协议
 
@@ -76,17 +78,79 @@ URL 用户信息中的特殊字符应按 URL 规则编码，例如将密码中�
 - `google`
 - `deepseek`
 - `openrouter`
+- `typesafe`（仅内置分类模型，在包含该内置服务商的 Pi 版本中可用）
+
+在 Pi 1.11.0 及以上版本中，也可以在 `models.json` 里为这些内置 Provider 补充或覆盖下列分类和图片模型。聊天模型仍须使用该内置 Provider 原本支持的聊天协议。
 
 ### `models.json` 自定义 Provider
 
-自定义 Provider 的全部模型必须使用同一种以下协议，且不能定义自己的 OAuth：
+自定义 Provider 不能定义自己的 `oauth`。即使复用内置 Provider 的 ID，也不能用 `oauth: "radius"` 等配置替换其认证实现；无法确认 OAuth 来源时，扩展会拦截该绑定，不会按 ID 调用内置登录或续期服务。移除 Radius 后，内置绑定会拒绝带 `gateway` 的旧 OAuth 访问和刷新令牌，应退出并重新登录正确的服务商。
+
+如果包含聊天模型（省略 `type` 或设为 `"chat"`），所有聊天模型最终只能使用以下四种协议中的同一种：
 
 - `openai-completions`
 - `openai-responses`
 - `anthropic-messages`
 - `google-generative-ai`
 
-修改 Provider 的协议后应执行 `/reload`。为避免请求使用错误协议，扩展会拦截协议已经变化但仍保留旧绑定的 Provider；恢复原协议并重新加载，或在 `/proxy` 中选择「继承」解除绑定。
+从 Pi 1.11.0 起，自定义 Provider 可以只配置分类或图片模型，也可以混合使用聊天、分类和图片模型。旧版 Pi 会忽略 `type`，把所有条目当作聊天模型。
+
+- 同一 Provider 的所有模型共用一个代理绑定。不同类型的模型可以使用相同的 `id`。
+- Provider 顶层的 `api` 只作用于聊天模型。如果条目和 Provider 都省略 `api`，Pi 可从已有聊天模型继承协议。
+- `classifier` 和 `image` 只能从同类型、同 `id` 的内置模型或前面声明的条目继承 `api`。同类型、同 `id` 重复声明时，按合并后生效的协议检查。
+- `classifier` 条目必须填写 `contextWindow`。
+- 需要按模型单独设置请求头等字段时，按类型分别使用 `modelOverrides`（聊天）、`classifierModelOverrides`（分类）和 `imageModelOverrides`（图片），避免同 `id` 不同类型互相影响。
+
+受支持的 `classifier` 协议：
+
+- `typesafe-system-one`
+- `cloudflare-workers-ai-system-one`
+- `openai-decisions`
+- `llama-cpp-classify`
+- `pi-decision`
+
+受支持的 `image` 协议：
+
+- `openrouter-images`
+- `openrouter-chat-images`
+- `pi-image`
+
+Pi 1.11.0 及以上版本的 `models.json` 示例（混合类型与纯图片 Provider）：
+
+```json
+{
+  "providers": {
+    "gateway": {
+      "baseUrl": "https://gateway.example/v1",
+      "api": "openai-completions",
+      "apiKey": "$GATEWAY_API_KEY",
+      "models": [
+        { "id": "default" },
+        { "id": "default", "type": "classifier", "api": "pi-decision", "contextWindow": 32768 },
+        { "id": "default", "type": "image", "api": "pi-image" }
+      ],
+      "modelOverrides": { "default": { "headers": { "x-kind": "chat" } } },
+      "classifierModelOverrides": { "default": { "headers": { "x-kind": "classifier" } } },
+      "imageModelOverrides": { "default": { "headers": { "x-kind": "image" } } }
+    },
+    "image-only": {
+      "baseUrl": "https://images.example/v1",
+      "apiKey": "$IMAGES_API_KEY",
+      "models": [
+        { "id": "poster", "type": "image", "api": "pi-image" }
+      ]
+    }
+  }
+}
+```
+
+用 `/model` 刷新目录后，新增的受支持分类和图片模型沿用已有绑定。已删除的模型、密钥和请求头不再生效，即使其他扩展复制了原生 Provider 并改名。委托给旧实例的请求在 `/reload` 后仍遵循当前绑定或「继承」设置。若无法确认第三方扩展的路由，请求会被拦截。
+
+- 修改地址后，先用 `/model` 刷新目录，再执行 `/reload`。当前聊天模型的 ID 和协议不变时，扩展会尝试切换到新地址；若仍提示模型已变更，请用 `/model` 重新选择。旧会话模型不能访问新端点凭据，SDK 调用方应重新获取模型对象。
+- 新增或更改聊天协议后，请执行 `/reload` 重新校验；在此之前，新协议的请求会被拦截。
+- 如果已绑定的 Provider 尚未加载、Pi 配置合并失败，或定向刷新后配置与目录不同步，只拦截受影响的 Provider，不会回落到内置地址，也不会混用请求头。修复配置后，依次执行 `/model` 和 `/reload`。
+- 协议不受支持时，请恢复原协议并执行 `/reload`，或在 `/proxy` 中选择「继承」解除绑定。解绑后不再限制协议，但仍会检查旧模型的端点。
+- 启动、修复配置或解绑时，扩展会单独更新受影响的 Provider。若提示可用列表更新失败，请检查该 Provider 并用 `/model` 刷新。
 
 ### ChatGPT 订阅 / Codex
 
@@ -169,15 +233,15 @@ npm test
 pi -e .
 ```
 
-`pi -e .` 从当前目录加载扩展，无需先构建。修改后在 Pi 中执行 `/reload`。
+`npm ci` 会按开发依赖安装 Pi 1.11.0（peer 兼容范围为 `^1.7.0`）。`pi -e .` 从当前目录加载扩展，无需先构建。修改后在 Pi 中执行 `/reload`。
 
-测试使用 Node.js 内置测试运行器和本地夹具服务器，覆盖配置、菜单、代理传输、连接池、OAuth、网络跟随、Provider 注册以及 Pi CLI/TUI 集成。运行单个测试文件：
+测试使用 Node.js 内置测试运行器和本地夹具服务器，覆盖配置、菜单、代理传输、连接池、OAuth、网络跟随、Provider 注册、分类/图片模型路由以及 Pi CLI/TUI 集成。运行单个测试文件：
 
 ```sh
 node --test test/config.test.js
 ```
 
-部分 TUI 测试需要 Python 3 和 POSIX PTY；在不支持的平台上会跳过。测试不需要真实 Provider 账号或外部代理。贡献代码前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+旧版 Pi 会跳过依赖 `models.json` 类型声明的用例，仍会测试内置 `typesafe` 分类模型。部分 TUI 测试需要 Python 3 和 POSIX PTY，在不支持的平台上会跳过。测试不需要真实 Provider 账号或外部代理。贡献代码前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ---
 
@@ -190,7 +254,7 @@ Configure separate HTTP, HTTPS, or SOCKS5 routes for each Pi model provider. For
 ### Requirements
 
 - Node.js 22.19.0 or newer.
-- Pi; the current release has been verified with Pi 1.10.0.
+- Pi `^1.7.0`, tested with Pi 1.7.0, 1.10.0, and 1.11.0. Declaring classifier or image models in `models.json` requires Pi 1.11.0 or newer.
 
 ### Install and upgrade
 
@@ -206,10 +270,10 @@ Upgrade an existing installation:
 pi update npm:@zllf/pi-provider-proxy
 ```
 
-You can also pin a GitHub release tag, for example version 0.4.1:
+You can also pin a GitHub release tag, for example version 0.5.0:
 
 ```sh
-pi install git:github.com/Zllf/pi-provider-proxy@v0.4.1
+pi install git:github.com/Zllf/pi-provider-proxy@v0.5.0
 ```
 
 After installing or upgrading, run `/reload` in an open Pi session, then enter `/proxy`.
@@ -222,13 +286,15 @@ After installing or upgrading, run `/reload` in an open Pi session, then enter `
    - **Direct (bypass proxy)**: connect directly, bypassing Pi's environment proxy settings.
    - **A shared profile**: connect through that proxy profile.
 3. Changes apply to the next request. Responses already in progress keep their original route until they finish.
-4. Use **Test connection** to send a `HEAD` request to the provider endpoint. The results show latency and HTTP status and let you retry. `401` or `403` means the target responded. `407` means the proxy requires authentication and target connectivity remains unverified.
+4. Use **Test connection** to send a `HEAD` request to the provider endpoint; providers with only classifier or image models are supported too. Each test probes one endpoint, chosen in order from the active model, first chat model, first classifier model, or first image model. The results show latency and HTTP status and let you retry. `401` or `403` means the target responded. `407` means the proxy requires authentication and target connectivity remains unverified.
 
 Use ↑↓ or j/k to move, Enter to select and Esc to go back one level. Use PgUp / PgDn to page through test results on short terminals. If shared settings change, the menu asks you to reselect the route before testing again.
 
 **Add proxy** saves a profile without binding it. **My proxies** shows usage and lets you rename, edit or delete profiles. Renaming updates every binding. If a protocol change has blocked a provider, select **Inherit** for that provider before renaming its profile. Testing a profile against the selected provider leaves its existing binding in place.
 
 A shared profile can serve multiple providers. Unbind a profile before deleting it. If another Pi process changes the settings, the current session asks you to run `/reload` rather than overwriting those changes. Sessions sharing a `ModelRuntime` share their settings. Running `/reload` in any of them refreshes the settings for all of them without rerouting requests already in progress.
+
+If `~/.pi/agent/provider-proxy.json` exists but cannot be read or fails validation, the extension temporarily blocks **all model requests** until you fix the file and run `/reload`.
 
 ### Proxy protocols
 
@@ -259,17 +325,79 @@ Percent-encode special characters in URL user information; for example, encode `
 - `google`
 - `deepseek`
 - `openrouter`
+- `typesafe` (built-in classifier provider, available on Pi versions that include it)
+
+On Pi 1.11.0 and newer, you can also overlay supported `classifier` and `image` models onto these built-in providers in `models.json`; any chat entries must stay on chat protocols already supported by that built-in provider.
 
 #### Custom providers in `models.json`
 
-Every model in a custom provider must use one shared protocol from this list, and the provider must not define its own OAuth:
+Custom providers cannot define their own `oauth`. Reusing a built-in provider ID does not allow replacing its authentication with `oauth: "radius"` or another custom implementation; if the OAuth issuer cannot be verified, the extension blocks the binding rather than invoking the built-in login or refresh service by ID. After removing Radius, built-in bindings reject stored OAuth access and refresh tokens with a `gateway` field; sign out and sign in again with the intended provider.
+
+If a custom provider includes chat models (`type` omitted or `"chat"`), all of its effective chat models must use one shared protocol from this list:
 
 - `openai-completions`
 - `openai-responses`
 - `anthropic-messages`
 - `google-generative-ai`
 
-Run `/reload` after changing a provider protocol. To prevent requests from using the wrong protocol, the extension blocks a provider whose protocol changed while an old binding remains. Restore the protocol and reload, or select **Inherit** in `/proxy` to release the binding.
+Starting with Pi 1.11.0, a custom provider can serve only classifier or image models, or mix them with chat models. Earlier Pi versions ignore `type` and treat every entry as a chat model.
+
+- All models under a provider share its proxy binding. Models of different types can use the same `id`.
+- A provider-level `api` applies to chat models only. If both the entry and the provider omit `api`, Pi can inherit it from an existing chat model.
+- A `classifier` or `image` can only inherit `api` from a built-in model or an earlier entry with the same type and ID. For repeated definitions of the same type and ID, the extension checks the final effective API.
+- Every `classifier` entry must set `contextWindow`.
+- To override per-model fields such as headers without colliding across types that share an `id`, use `modelOverrides` (chat), `classifierModelOverrides` (classifier), and `imageModelOverrides` (image).
+
+Supported `classifier` protocols:
+
+- `typesafe-system-one`
+- `cloudflare-workers-ai-system-one`
+- `openai-decisions`
+- `llama-cpp-classify`
+- `pi-decision`
+
+Supported `image` protocols:
+
+- `openrouter-images`
+- `openrouter-chat-images`
+- `pi-image`
+
+Example `models.json` for Pi 1.11.0+ (a mixed provider and an image-only provider):
+
+```json
+{
+  "providers": {
+    "gateway": {
+      "baseUrl": "https://gateway.example/v1",
+      "api": "openai-completions",
+      "apiKey": "$GATEWAY_API_KEY",
+      "models": [
+        { "id": "default" },
+        { "id": "default", "type": "classifier", "api": "pi-decision", "contextWindow": 32768 },
+        { "id": "default", "type": "image", "api": "pi-image" }
+      ],
+      "modelOverrides": { "default": { "headers": { "x-kind": "chat" } } },
+      "classifierModelOverrides": { "default": { "headers": { "x-kind": "classifier" } } },
+      "imageModelOverrides": { "default": { "headers": { "x-kind": "image" } } }
+    },
+    "image-only": {
+      "baseUrl": "https://images.example/v1",
+      "apiKey": "$IMAGES_API_KEY",
+      "models": [
+        { "id": "poster", "type": "image", "api": "pi-image" }
+      ]
+    }
+  }
+}
+```
+
+After a `/model` refresh, new supported classifier and image models use the existing binding. Removed models, keys, and headers no longer apply, even if another extension copies and renames a native provider. Calls delegated to a previous instance still use the current binding or **Inherit** after `/reload`. Requests are blocked if the extension cannot verify a third-party provider's route.
+
+- After changing a provider address, refresh the catalog with `/model` and run `/reload`. If the current chat model keeps the same ID and API, the extension tries to switch to the new address; if Pi still reports a model change, select it again with `/model`. Stale session models cannot access new endpoint credentials, and SDK callers should fetch a fresh model object.
+- Run `/reload` after adding or changing a chat protocol; requests using the new protocol are blocked until then.
+- If a bound provider has not loaded yet, Pi fails to compose its configuration, or a scoped refresh leaves settings out of sync with the catalog, only that provider is blocked instead of falling back to the built-in address or mixing headers. Fix the configuration, then run `/model` and `/reload`.
+- If the protocol is unsupported, restore the original protocol and run `/reload`, or select **Inherit** in `/proxy` to remove the binding. This lifts protocol restrictions but keeps endpoint checks for stale models.
+- On startup, after a configuration fix, or when you remove a binding, the extension updates availability separately for each affected provider. If the update fails, check that provider and refresh with `/model`.
 
 #### ChatGPT subscriptions / Codex
 
@@ -352,12 +480,12 @@ npm test
 pi -e .
 ```
 
-`pi -e .` loads the extension from the checkout; no build step is required. Run `/reload` in Pi after making changes.
+`npm ci` installs Pi 1.11.0 from `devDependencies` (the peer range is `^1.7.0`). `pi -e .` loads the extension from the checkout; no build step is required. Run `/reload` in Pi after making changes.
 
-Tests use Node's built-in test runner and local fixture servers. They cover configuration, menus, proxy transports, connection pooling, OAuth, network following, provider registration, and Pi CLI/TUI integration. Run one test file with:
+Tests use Node's built-in test runner and local fixture servers. They cover configuration, menus, proxy transports, connection pooling, OAuth, network following, provider registration, classifier and image model routing, and Pi CLI/TUI integration. Run one test file with:
 
 ```sh
 node --test test/config.test.js
 ```
 
-Some TUI tests require Python 3 and a POSIX PTY and are skipped on unsupported platforms. Tests do not require real provider accounts or external proxies. Read [CONTRIBUTING.md](CONTRIBUTING.md) before contributing code.
+On older Pi versions, tests that require typed `models.json` entries are skipped. The built-in `typesafe` classifier is still tested. Some TUI tests require Python 3 and a POSIX PTY and are skipped on unsupported platforms. Tests do not require real provider accounts or external proxies. Read [CONTRIBUTING.md](CONTRIBUTING.md) before contributing code.

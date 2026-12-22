@@ -338,12 +338,13 @@ async function testRoute(menu, profile) {
   }
 }
 
-function saveChange(menu, next) {
+async function saveChange(menu, next) {
   const { services, ctx, config, text } = menu;
   if (!next || isDeepStrictEqual(next, config)) return;
   requireCurrent(menu);
-  try { services.save(next); }
-  catch (error) {
+  try {
+    if (await services.save(next, ctx) === false) return; // Saved, but the model list could not be updated.
+  } catch (error) {
     ctx.ui.notify(localizeError(error, menu.language, 'saveFailed'), 'error');
     return;
   }
@@ -395,7 +396,7 @@ export function registerMenu(pi, services, detect = deviceLanguage) {
             if (selected) { provider = selected; focus = 'bind'; }
             continue;
           }
-          saveChange(menu, await perform(menu, focus));
+          await saveChange(menu, await perform(menu, focus));
         } catch (error) {
           if (error instanceof ReloadMenu) continue;
           if (!(error instanceof SecureInputUnavailable)) throw error;

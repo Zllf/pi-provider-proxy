@@ -3,6 +3,36 @@
 本项目的重要变更记录在此文件中。版本遵循[语义化版本规范](https://semver.org/lang/zh-CN/)。本更新日志从 0.2.0 开始；更早的历史请参阅 Git 标签和提交记录。\
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org/). This changelog starts with 0.2.0; earlier history is available in the Git tags and commit log.
 
+## [0.5.0] - 2026-12-21
+
+### 新增 / Added
+
+- 为 Pi 内置的 `typesafe` 分类 Provider 添加受管路由支持。\
+  Added managed routing for Pi's built-in `typesafe` classifier provider.
+- 在 Pi 1.11.0 及以上版本中，支持 `models.json` 的 5 种分类协议和 3 种图片协议。内置和自定义 Provider 下的模型共用代理绑定，即使 ID 相同，也保留各自的协议和请求头。\
+  Added support for five classifier and three image APIs in `models.json` on Pi 1.11.0+. Models on the same built-in or custom provider share a binding but keep their own protocols and headers, even when their IDs match.
+- 仅包含分类或图片模型的 Provider 现在也可在 `/proxy` 中测试连接；每次按当前模型、首个聊天模型、首个分类模型、首个图片模型的顺序只测试一个端点。\
+  Enabled `/proxy` connection tests for providers without chat models. Each test probes one endpoint: the active model, then the first available chat, classifier, or image model, in that order.
+
+### 修复 / Fixed
+
+- 修复混合类型 Provider、省略聊天协议或重复声明同类型同 ID 模型时的误拦截，按模型类型和 Pi 合并后生效的协议检查。\
+  Fixed false blocks for mixed-type providers, inherited chat APIs, and repeated declarations of the same model type and ID by checking effective protocols per model type after merging.
+- 修复刷新模型列表后，Pi 可能绕过代理直接调用新协议的问题。新增的受支持分类和图片模型沿用现有绑定；未确认的聊天协议和不支持的协议会被拦截。\
+  Fixed a proxy bypass when a catalog refresh introduced a new API. Newly added supported classifiers and image models use the existing binding; unapproved chat APIs and unsupported protocols are blocked.
+- 认证前后均核对模型协议和端点，防止新凭据发往旧地址。选择「继承」解除绑定后，此检查仍然有效。\
+  Checked the model API and endpoint before and after authentication to keep new credentials off stale endpoints, even after selecting **Inherit**.
+- 阻止自定义 OAuth 借用内置 Provider ID 调用内置登录或续期服务。移除 Radius 后，内置绑定也会拒绝带 `gateway` 的旧 OAuth 访问和刷新令牌，应退出并重新登录正确的服务商。\
+  Prevented custom OAuth from using a built-in provider ID to invoke built-in login or refresh services. After removing Radius, built-in bindings also reject stored OAuth access and refresh tokens with a `gateway` field; sign out and sign in again with the intended provider.
+- 受影响 Provider 的可用列表在启动、修复和解绑时独立更新；保存无关设置不再中断模型发现。\
+  Updated model availability independently for affected providers on startup, after fixes, and on unbind; saving unrelated settings no longer interrupts model discovery.
+- `/model` 刷新后不再保留已删除的模型、密钥或请求头，即使其他扩展复制了原生 Provider 并改名。委托给旧实例的请求在 `/reload` 后仍遵循当前绑定或「继承」设置。\
+  Stopped `/model` refreshes from retaining removed models, keys, or headers, even when another extension copies and renames a native provider. Calls delegated to a previous instance now respect the current binding or **Inherit** after `/reload`.
+- 已绑定的 Provider 未加载、初始化或配置合并失败、定向刷新后配置与目录不一致时，只拦截该 Provider 的请求，避免回落到内置地址或混用请求头。\
+  Blocked requests to a bound provider if it failed to load, initialize, or merge configuration, or if a scoped refresh left its catalog out of sync. This prevents fallback to the built-in endpoint or mixing headers without interrupting healthy bindings.
+- 修复 `provider-proxy.json` 无法读取或校验失败时，不在支持列表中的 Provider 未被拦截的问题；现在会临时拦截所有模型请求，修复文件后执行 `/reload` 恢复。\
+  Fixed unreadable or invalid `provider-proxy.json` settings leaving providers outside the supported catalog unblocked. All model requests are now temporarily blocked until the file is fixed and `/reload` is run.
+
 ## [0.4.1] - 2026-12-19
 
 ### 修复 / Fixed
@@ -163,6 +193,7 @@ All notable changes to this project are documented here. Versions follow [Semant
 - 切换模型或更新绑定后，将路由变更应用于新请求，同时保留回环连接和显式配置的客户端。\
   Applied route changes to new requests after model switches or binding updates, while preserving loopback connections and explicitly configured clients.
 
+[0.5.0]: https://github.com/Zllf/pi-provider-proxy/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/Zllf/pi-provider-proxy/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Zllf/pi-provider-proxy/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/Zllf/pi-provider-proxy/compare/v0.3.1...v0.3.2

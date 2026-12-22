@@ -1,52 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import http, { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
-import providerProxy from '../src/extension.js';
+import { ModelRuntime } from '@earendil-works/pi-coding-agent';
+import { agentDir, startSession } from './fixtures/sessions.js';
 import { messages } from '../src/i18n.js';
 import { connectProxy, listen } from './fixtures/transport/servers.js';
-
-// Like in-process subagents, each session has its own extension instance and
-// ModelRegistry facade, but registrations go into the same ModelRuntime.
-async function startSession(t, dir, modelRuntime, model = modelRuntime.getModel('local', 'sample'), extensions = []) {
-  const resourceLoader = new DefaultResourceLoader({
-    cwd: dir, agentDir: dir, noExtensions: true, extensionFactories: [...extensions, providerProxy],
-    noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-  });
-  await resourceLoader.reload();
-  const { session } = await createAgentSession({
-    cwd: dir, agentDir: dir, modelRuntime, resourceLoader, model,
-    sessionManager: SessionManager.inMemory(dir), noTools: true,
-  });
-  let closed = false;
-  function dispose() {
-    closed = true;
-    session.dispose();
-  }
-  async function close() {
-    if (closed) return;
-    await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
-    dispose();
-  }
-  t.after(close);
-  await session.bindExtensions({});
-  return { session, close, dispose };
-}
-
-async function agentDir(t) {
-  const dir = await mkdtemp(join(tmpdir(), 'pi-shared-runtime-'));
-  const previous = process.env.PI_CODING_AGENT_DIR;
-  process.env.PI_CODING_AGENT_DIR = dir;
-  t.after(async () => {
-    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
-    else process.env.PI_CODING_AGENT_DIR = previous;
-    await rm(dir, { recursive: true, force: true });
-  });
-  return dir;
-}
 
 test('the default location request uses the active proxy even with network following off', { timeout: 10000 }, async t => {
   const dir = await agentDir(t);
@@ -137,9 +97,11 @@ test('out-of-order subagent shutdown leaves the shared provider routed until the
     followProxyTimezone: false, profiles: { proxy: `http://127.0.0.1:${proxy.port}` }, bindings: { local: 'proxy' },
   }));
   const runtime = await ModelRuntime.create();
+  const original = runtime.getProvider('local');
   const parent = await startSession(t, dir, runtime);
-  const registration = runtime.getRegisteredNativeProvider('local');
-  assert.ok(registration);
+  const registration = runtime.getProvider('local');
+  assert.notEqual(registration, original);
+  assert.equal(runtime.getRegisteredNativeProvider('local'), undefined);
   const first = await startSession(t, dir, runtime);
   const second = await startSession(t, dir, runtime);
   await first.close();
@@ -152,10 +114,11 @@ test('out-of-order subagent shutdown leaves the shared provider routed until the
   await checkRoute(); // A turn already in progress has no new before_agent_start event.
   await second.close();
   await checkRoute();
-  assert.equal(runtime.getRegisteredNativeProvider('local'), registration);
+  assert.equal(runtime.getProvider('local'), registration);
   assert.deepEqual(hits, ['shared.invalid', 'shared.invalid']);
   assert.ok(proxy.requests.some(request => request.authority === 'shared.invalid:80'));
   await parent.close();
+  assert.equal(runtime.getProvider('local'), original);
   assert.equal(runtime.getRegisteredNativeProvider('local'), undefined);
   assert.throws(() => registration.streamSimple({}, {}), /session is closed/);
 });
@@ -167,17 +130,28 @@ test('SDK dispose without session_shutdown releases exactly one owner and restor
   }));
   const originalAgent = http.globalAgent;
   const runtime = await ModelRuntime.create();
+  const originalAuth = runtime.getAuth;
+  const originalPublish = runtime.models.setProvider;
   const config = { baseUrl: 'http://fixture.invalid/v1', apiKey: 'fixture' };
   runtime.registerProvider('deepseek', config);
   const model = runtime.getProvider('deepseek').getModels()[0];
   const parent = await startSession(t, dir, runtime, model);
-  const registration = runtime.getRegisteredNativeProvider('deepseek');
+  const registration = runtime.getProvider('deepseek');
+  const publish = runtime.models.setProvider;
+  assert.notEqual(publish, originalPublish);
+  const guardedAuth = runtime.getAuth;
+  assert.notEqual(guardedAuth, originalAuth);
   const child = await startSession(t, dir, runtime, model);
   child.dispose();
   child.dispose();
-  assert.equal(runtime.getRegisteredNativeProvider('deepseek'), registration);
+  assert.equal(runtime.models.setProvider, publish);
+  assert.deepEqual(runtime.getRegisteredProviderConfig('deepseek'), config);
+  assert.equal(runtime.getAuth, guardedAuth);
   assert.notEqual(http.globalAgent, originalAgent);
   parent.dispose();
+  assert.equal(runtime.getAuth, originalAuth);
+  assert.equal(runtime.models.setProvider, originalPublish);
+  assert.notEqual(runtime.getProvider('deepseek'), registration);
   assert.equal(http.globalAgent, originalAgent);
   assert.equal(runtime.getRegisteredNativeProvider('deepseek'), undefined);
   assert.deepEqual(runtime.getRegisteredProviderConfig('deepseek'), config);
@@ -203,6 +177,7 @@ test('reload with a live sibling refreshes bindings without interrupting a reque
     local: { baseUrl: 'http://reload.invalid/v1', api: 'openai-completions', apiKey: 'fixture', models: [{ id: 'sample' }] },
   } }));
   const runtime = await ModelRuntime.create();
+  const original = runtime.getProvider('local');
   const parent = await startSession(t, dir, runtime);
   const child = await startSession(t, dir, runtime);
   const send = onPayload => runtime.streamSimple(child.session.model, {
@@ -210,7 +185,7 @@ test('reload with a live sibling refreshes bindings without interrupting a reque
   }, { onPayload, maxRetries: 0, signal: AbortSignal.timeout(5000) }).result();
   await configure({ local: 'first' });
   await parent.session.reload();
-  assert.ok(runtime.getRegisteredNativeProvider('local'));
+  assert.notEqual(runtime.getProvider('local'), original);
   const ready = Promise.withResolvers();
   const resume = Promise.withResolvers();
   const pending = send(async () => { ready.resolve(); await resume.promise; });
@@ -230,9 +205,39 @@ test('reload with a live sibling refreshes bindings without interrupting a reque
   assert.equal((await send()).content[0].text, 'second');
   await configure({});
   await parent.session.reload();
-  assert.equal(runtime.getRegisteredNativeProvider('local'), undefined);
+  assert.equal(runtime.getProvider('local'), original);
   await child.close();
-  assert.equal(runtime.getRegisteredNativeProvider('local'), undefined);
+  assert.equal(runtime.getProvider('local'), original);
+});
+
+test('one extension failing during route setup does not leave a healthy provider unprotected', async t => {
+  const dir = await agentDir(t);
+  const hits = [];
+  const port = await listen(t, createServer((req, res) => { hits.push(req.url); res.end(); }));
+  const proxy = await connectProxy(t, port, { deny: true });
+  await writeFile(join(dir, 'models.json'), JSON.stringify({ providers: {
+    local: { baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: 'fixture', api: 'openai-completions', models: [{ id: 'sample' }] },
+  } }));
+  await writeFile(join(dir, 'provider-proxy.json'), JSON.stringify({
+    followProxyTimezone: false, profiles: { p: `http://127.0.0.1:${proxy.port}` }, bindings: { deepseek: 'p', local: 'p' },
+  }));
+  const runtime = await ModelRuntime.create();
+  const broken = {
+    ...runtime.getProvider('deepseek'),
+    get streamSimple() { throw new Error('fixture delegate unavailable'); },
+  };
+  runtime.registerNativeProvider(broken);
+  const parent = await startSession(t, dir, runtime);
+  const brokenModel = runtime.getModels('deepseek')[0];
+  await assert.rejects(runtime.getAuth(brokenModel, { apiKey: 'explicit' }), /protocol|协议/i);
+  const reply = await runtime.completeSimple(parent.session.model, {
+    messages: [{ role: 'user', content: 'hello', timestamp: Date.now() }],
+  }, { maxRetries: 0, signal: AbortSignal.timeout(3000) });
+  assert.equal(reply.stopReason, 'error');
+  assert.deepEqual(hits, []);
+  assert.equal(proxy.requests[0].authority, `127.0.0.1:${port}`);
+  await parent.close();
+  assert.equal(runtime.getRegisteredNativeProvider('deepseek'), broken);
 });
 
 test('a child re-registering a stale provider cannot remove the guard; shutdown restores the latest registration', async t => {
@@ -325,7 +330,9 @@ test('shared runtime restores ambient routing and keeps the original provider al
   runtime.registerNativeProvider(original);
   const codex = original.getModels()[0];
   const parent = await startSession(t, dir, runtime, codex);
-  const registration = runtime.getRegisteredNativeProvider('openai-codex');
+  const registration = runtime.getProvider('openai-codex');
+  assert.notEqual(registration, original);
+  assert.equal(runtime.getRegisteredNativeProvider('openai-codex'), original);
   const transport = () => registration.streamSimple(codex, {}, { transport: 'auto' }).result();
   assert.equal(await transport(), 'auto');
   const child = await startSession(t, dir, runtime, runtime.getProvider('deepseek').getModels()[0]);
@@ -341,6 +348,7 @@ test('shared runtime restores ambient routing and keeps the original provider al
   await parent.close();
   assert.equal(await transport(), 'auto');
   await survivor.close();
+  assert.equal(runtime.getProvider('openai-codex'), original);
   assert.equal(runtime.getRegisteredNativeProvider('openai-codex'), original);
   assert.throws(transport, /session is closed/);
 });
