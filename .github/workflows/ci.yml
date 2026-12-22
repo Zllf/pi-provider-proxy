@@ -10,12 +10,18 @@ permissions:
 
 jobs:
   test:
-    name: Node ${{ matrix.node-version }}
+    name: Node ${{ matrix.node-version }} / Pi ${{ matrix.pi-version }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         node-version: ['22.19.x', '24.x', '26.x']
+        pi-version: ['locked']
+        include:
+          - node-version: '22.19.x'
+            pi-version: '1.7.0'
+          - node-version: '26.x'
+            pi-version: '1.10.0'
 
     steps:
       - name: Check out repository
@@ -29,6 +35,16 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Install older Pi peers
+        if: matrix.pi-version != 'locked'
+        env:
+          PI_VERSION: ${{ matrix.pi-version }}
+        run: |
+          npm install --no-save --ignore-scripts \
+            "@earendil-works/pi-ai@$PI_VERSION" \
+            "@earendil-works/pi-coding-agent@$PI_VERSION" \
+            "@earendil-works/pi-tui@$PI_VERSION"
 
       - name: Run tests
         run: npm test

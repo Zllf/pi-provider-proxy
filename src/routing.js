@@ -1,12 +1,28 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createTransport, SOCKS_HANDSHAKE_TIMEOUT_MS } from './transport.js';
 import { problem } from './config.js';
 import { codexFetch } from './codex-sse.js';
 
+// An extension can retain the previous provider and delegate to it even after
+// /reload. Only the outer call owns a lease. A captured delegate can reuse it
+// solely inside that call with the same runtime, provider and injected fetch.
+const delegation = globalThis[Symbol.for('@zllf/pi-provider-proxy.delegation.v1')] ??= new AsyncLocalStorage();
+
 // The stream lease covers retries and all response events. Once a binding is
 // retired, only streams that already hold its transport may keep using it.
-export function createModelRoutes(resolveRoute, sessionNetwork) {
+export function createModelRoutes(resolveRoute, sessionNetwork, runtime = {}, canInherit) {
   const pools = new Map();
   let disposed = false;
+
+  function shouldDelegate(id, model, options) {
+    const outer = delegation.getStore();
+    if (outer?.runtime === runtime && outer.id === id && outer.fetch === options?.fetch) return true;
+    if (!disposed) return false;
+    // A later runner may have removed the binding. Only its live owner can
+    // authorize passing the caller's original options through a closed wrapper.
+    if (model?.provider === id && canInherit?.(runtime, model)) return true;
+    throw new Error('Model proxy session is closed.');
+  }
 
   function closeIfIdle(entry) {
     if (entry.retired && entry.users === 0) void entry.transport.close().catch(() => {});
@@ -36,33 +52,36 @@ export function createModelRoutes(resolveRoute, sessionNetwork) {
       pools.set(id, entry);
     }
     entry.users++;
-    return entry;
+    return { runtime, id, entry, fetch: entry.transport.fetch };
   }
 
-  function release(entry) {
+  function release(lease) {
+    const { entry } = lease;
+    // Detached work inherits the async context but not an expired lease.
+    lease.runtime = lease.fetch = lease.entry = undefined;
     entry.users--;
     closeIfIdle(entry);
   }
 
   function wrapStream(id, delegate, useCodexTransport) {
     return (model, transcript, options) => {
-      if (disposed) throw new Error('Model proxy session is closed.');
+      if (shouldDelegate(id, model, options)) return delegate(model, transcript, options);
       const route = currentRoute(id);
       if (route === undefined) return delegate(model, transcript, options);
-      const entry = acquire(id, route);
+      const lease = acquire(id, route);
       let socket;
       function finish() {
         socket?.release();
-        release(entry);
+        release(lease);
       }
       try {
         const codex = useCodexTransport && model.api === 'openai-codex-responses';
         if (codex && options?.transport !== 'sse') {
-          socket = sessionNetwork?.pinWebSocket(route, model.baseUrl, entry.transport.dispatcher);
+          socket = sessionNetwork?.pinWebSocket(route, model.baseUrl, lease.entry.transport.dispatcher);
         }
-        const start = () => delegate(model, transcript, {
-          ...options,
-          fetch: codex ? codexFetch(entry.transport.fetch, options?.signal) : entry.transport.fetch,
+        if (codex) lease.fetch = codexFetch(lease.fetch, options?.signal);
+        const start = () => delegation.run(lease, delegate, model, transcript, {
+          ...options, fetch: lease.fetch,
           ...(codex && !socket ? { transport: 'sse' } : {}),
         });
         const stream = socket ? socket.run(start) : start();
@@ -78,20 +97,14 @@ export function createModelRoutes(resolveRoute, sessionNetwork) {
 
   function wrapOperation(id, delegate) {
     return (model, context, options) => {
-      if (disposed) throw new Error('Model proxy session is closed.');
+      if (shouldDelegate(id, model, options)) return delegate(model, context, options);
       const route = currentRoute(id);
       if (route === undefined) return delegate(model, context, options);
-      const entry = acquire(id, route);
+      const lease = acquire(id, route);
       try {
-        const result = delegate(model, context, { ...options, fetch: entry.transport.fetch });
-        return Promise.resolve(result).then(value => {
-          release(entry);
-          return value;
-        }, error => {
-          release(entry);
-          throw error;
-        });
-      } catch (error) { release(entry); throw error; }
+        const result = delegation.run(lease, delegate, model, context, { ...options, fetch: lease.fetch });
+        return Promise.resolve(result).finally(() => release(lease));
+      } catch (error) { release(lease); throw error; }
     };
   }
 

@@ -11,8 +11,8 @@ Thank you for contributing to `pi-provider-proxy`. Bug reports, documentation im
 
 ## 开发环境 / Development setup
 
-使用 Node.js 22.19.0 或更高版本。当前版本已在 Pi 1.10.0 上验证。<br>
-Use Node.js 22.19.0 or newer. The current release is tested with Pi 1.10.0.
+使用 Node.js 22.19.0 或更高版本。开发依赖锁定 Pi 1.11.0，`peerDependencies` 保持 `^1.7.0`。CI 还会在 Pi 1.7.0 和 1.10.0 上运行兼容性测试。<br>
+Use Node.js 22.19.0 or newer. Development dependencies pin Pi 1.11.0 and `peerDependencies` remain at `^1.7.0`. CI also tests compatibility with Pi 1.7.0 and 1.10.0.
 
 ```sh
 git clone https://github.com/Zllf/pi-provider-proxy.git
@@ -39,8 +39,8 @@ npm test
 node --test test/transport.test.js
 ```
 
-测试使用 Node.js 内置测试运行器和本地夹具服务器，不需要真实 Provider 账号或外部代理。行为变更应添加或更新回归测试，并保留现有 CLI 和 TUI 集成测试。部分 TUI 测试需要 Python 3 和 POSIX PTY，在其他平台上可能跳过。<br>
-Tests use Node's built-in runner and local fixture servers; real provider accounts and external proxies are not required. Add or update regression tests for behavior changes. Existing CLI and TUI integration tests should be preserved. Some TUI tests require Python 3 and a POSIX PTY and may skip elsewhere.
+测试使用 Node.js 内置测试运行器和本地夹具服务器，不需要真实 Provider 账号或外部代理。行为变更应添加或更新回归测试，并保留现有 CLI 和 TUI 集成测试。旧版 Pi 会跳过 `test/typed-models.test.js` 和 `test/pi-cli.test.js` 中依赖 Pi 1.11.0 类型声明的用例，仍会测试内置 `typesafe` 分类模型。部分 TUI 测试需要 Python 3 和 POSIX PTY，在其他平台上可能跳过。<br>
+Tests use Node's built-in runner and local fixture servers; real provider accounts and external proxies are not required. Add or update regression tests for behavior changes. Existing CLI and TUI integration tests should be preserved. On older Pi versions, `test/typed-models.test.js` and `test/pi-cli.test.js` skip cases that require Pi 1.11.0 typed model declarations. The built-in `typesafe` classifier is still tested. Some TUI tests require Python 3 and a POSIX PTY and may skip elsewhere.
 
 ## 修改代码 / Making changes
 
