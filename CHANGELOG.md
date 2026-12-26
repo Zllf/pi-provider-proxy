@@ -3,6 +3,18 @@
 本项目的重要变更记录在此文件中。版本遵循[语义化版本规范](https://semver.org/lang/zh-CN/)。本更新日志从 0.2.0 开始；更早的历史请参阅 Git 标签和提交记录。\
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org/). This changelog starts with 0.2.0; earlier history is available in the Git tags and commit log.
 
+## [0.6.0] - 2026-12-26
+
+### 新增 / Added
+
+- 为 Pi 的 `google-ai-ultra` Provider 添加代理路由，覆盖模型请求、OAuth 授权码交换和令牌续期。\
+  Added proxy routing for Pi's `google-ai-ultra` provider, including model requests, OAuth authorization-code exchange and token refresh.
+
+### 兼容性 / Compatibility
+
+- 将开发依赖和锁文件更新到 Pi 1.12.0，并通过 Pi 1.12.0 的完整测试套件。\
+  Updated the development dependencies and lockfile to Pi 1.12.0 and passed the full test suite against Pi 1.12.0.
+
 ## [0.5.0] - 2026-12-21
 
 ### 新增 / Added

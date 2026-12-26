@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { webcrypto } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -14,6 +15,13 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const cli = join(root, 'node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js');
 const run = promisify(execFile);
 const access = `fake.${Buffer.from(JSON.stringify({'https://api.openai.com/auth': {chatgpt_account_id:'test-account'}})).toString('base64url')}.sig`;
+let googleAiUltraSupported = true;
+try {
+  await import('@earendil-works/pi-ai/providers/google-ai-ultra');
+} catch (error) {
+  if (!['ERR_MODULE_NOT_FOUND', 'ERR_PACKAGE_PATH_NOT_EXPORTED'].includes(error.code)) throw error;
+  googleAiUltraSupported = false;
+}
 
 test('Pi CLI loads local package and streams through each provider’s own proxy', {timeout: 45000}, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pi-proxy-cli-'));
@@ -82,6 +90,68 @@ test('Pi CLI loads local package and streams through each provider’s own proxy
   await assert.rejects(invoke('openai-codex/gpt-5.4'));
   assert.ok(refusingProxy.requests.some(r => r.authority === 'auth.openai.com:443'));
   assert.equal(hits.length, count);
+});
+
+test('Pi CLI routes Google AI Ultra subscription traffic through its proxy', {
+  timeout: 20000, skip: !googleAiUltraSupported && 'requires Pi 1.11+',
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pi-ultra-cli-'));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const hits = [];
+  const server = createServer((req, res) => {
+    hits.push({ path: req.url, authorization: req.headers.authorization });
+    res.writeHead(200, {'content-type':'text/event-stream'});
+    const events = [
+      { event_type: 'step.start', index: 0, step: { type: 'model_output' } },
+      { event_type: 'step.delta', index: 0, delta: { type: 'text', text: 'offline ultra reply' } },
+      { event_type: 'step.stop', index: 0 },
+      { event_type: 'interaction.completed', interaction: {
+        id: 'ultra-offline', status: 'completed', usage: { total_input_tokens: 1, total_output_tokens: 1, total_tokens: 2 },
+      } },
+    ];
+    res.end(`${events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('')}data: [DONE]\n\n`);
+  });
+  const port = await listen(t, server);
+  const proxy = await connectProxy(t, port);
+  await writeFile(join(dir, 'models.json'), JSON.stringify({
+    providers: { 'google-ai-ultra': {baseUrl:'http://ultra.test.invalid/v1beta'} },
+  }));
+  await writeFile(join(dir, 'provider-proxy.json'), JSON.stringify({
+    followProxyTimezone:false, profiles: {h:`http://127.0.0.1:${proxy.port}`}, bindings:{'google-ai-ultra':'h'},
+  }));
+  await writeFile(join(dir, 'auth.json'), JSON.stringify({
+    'google-ai-ultra': {type:'oauth',access:'ultra-access',refresh:'fixture',expires:Date.now()+3600000},
+  }));
+  const result = run(process.execPath, [cli, '--offline', '--no-extensions','-e',root,'--no-approve','--no-mcp','--no-tools','--no-session',
+    '--model','google-ai-ultra/gemini-helium','-p','hello'], {
+    cwd:dir, timeout:15000, env:{ PATH:process.env.PATH, HOME:dir, PI_CODING_AGENT_DIR:dir, LANG:'en_US.UTF-8' },
+  });
+  result.child.stdin.end();
+  const output = await result;
+  assert.match(output.stdout, /offline ultra reply/);
+  assert.doesNotMatch(output.stderr, /failed to load extension/i);
+  assert.deepEqual(proxy.requests.map(request => request.authority), ['ultra.test.invalid:80']);
+  assert.ok(hits.some(hit => hit.path.endsWith('/interactions:createPerUserQuota') && hit.authorization === 'Bearer ultra-access'));
+
+  const { privateKey } = await webcrypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign'],
+  );
+  const dpopKey = await webcrypto.subtle.exportKey('jwk', privateKey);
+  const refusingProxy = await connectProxy(t, port, { deny: true });
+  await writeFile(join(dir, 'auth.json'), JSON.stringify({
+    'google-ai-ultra': {type:'oauth',access:'expired-access',refresh:'ultra-refresh',expires:1,dpopKey},
+  }));
+  await writeFile(join(dir, 'provider-proxy.json'), JSON.stringify({
+    followProxyTimezone:false, profiles: {h:`http://127.0.0.1:${refusingProxy.port}`}, bindings:{'google-ai-ultra':'h'},
+  }));
+  await writeFile(join(dir, 'settings.json'), JSON.stringify({retry:{enabled:false}}));
+  const refresh = run(process.execPath, [cli, '--offline', '--no-extensions','-e',root,'--no-approve','--no-mcp','--no-tools','--no-session',
+    '--model','google-ai-ultra/gemini-helium','-p','hello'], {
+    cwd:dir, timeout:15000, env:{ PATH:process.env.PATH, HOME:dir, PI_CODING_AGENT_DIR:dir, LANG:'en_US.UTF-8' },
+  });
+  refresh.child.stdin.end();
+  await assert.rejects(refresh);
+  assert.ok(refusingProxy.requests.some(request => request.authority === 'oauth2.googleapis.com:443'));
 });
 
 test('Pi CLI routes every typed models.json API before other session_start listeners', {

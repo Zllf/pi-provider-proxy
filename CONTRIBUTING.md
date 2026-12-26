@@ -11,8 +11,8 @@ Thank you for contributing to `pi-provider-proxy`. Bug reports, documentation im
 
 ## 开发环境 / Development setup
 
-使用 Node.js 22.19.0 或更高版本。开发依赖锁定 Pi 1.11.0，`peerDependencies` 保持 `^1.7.0`。CI 还会在 Pi 1.7.0 和 1.10.0 上运行兼容性测试。<br>
-Use Node.js 22.19.0 or newer. Development dependencies pin Pi 1.11.0 and `peerDependencies` remain at `^1.7.0`. CI also tests compatibility with Pi 1.7.0 and 1.10.0.
+使用 Node.js 22.19.0 或更高版本。开发依赖锁定 Pi 1.12.0，`peerDependencies` 保持 `^1.7.0`。CI 还会在 Pi 1.7.0 和 1.10.0 上运行兼容性测试。<br>
+Use Node.js 22.19.0 or newer. Development dependencies pin Pi 1.12.0 and `peerDependencies` remain at `^1.7.0`. CI also tests compatibility with Pi 1.7.0 and 1.10.0.
 
 ```sh
 git clone https://github.com/Zllf/pi-provider-proxy.git

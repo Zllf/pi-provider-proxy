@@ -4,16 +4,16 @@ const labels = {
   en: { setup: 'initializing provider', method: 'selecting login method', browser: 'browser authorization and callback',
     device: 'requesting device code', poll: 'waiting for device authorization', exchange: 'exchanging authorization code', refresh: 'refreshing token',
     request: 'authorization request', network: 'network request failed', callback: 'browser authorization was declined or failed',
-    invalid: 'unexpected authorization response', unavailable: 'device code login is unavailable; choose Browser login' },
+    invalid: 'unexpected authorization response', unavailable: 'device code login is unavailable; choose Browser login', reauth: 'please sign in again' },
   zh: { setup: '初始化服务商', method: '选择登录方式', browser: '浏览器授权和本机回调',
     device: '申请设备码', poll: '查询设备授权结果', exchange: '用授权码换取令牌', refresh: '刷新令牌',
     request: '授权请求', network: '网络请求失败', callback: '浏览器授权未通过',
-    invalid: '授权服务返回了无法识别的响应', unavailable: '设备码登录不可用，请选择浏览器登录' },
+    invalid: '授权服务返回了无法识别的响应', unavailable: '设备码登录不可用，请选择浏览器登录', reauth: '请重新登录' },
 };
 const networkCodes = new Set(['SOCKS_AUTH', 'SOCKS_CONNECT', 'SOCKS_RESET', 'SOCKS_TIMEOUT', 'ECONNRESET', 'ECONNREFUSED',
   'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_SOCKET',
   'ERR_TLS_CERT_ALTNAME_INVALID', 'CERT_HAS_EXPIRED', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'SELF_SIGNED_CERT_IN_CHAIN']);
-const tokenErrors = new Set(['invalid_grant', 'invalid_client', 'invalid_request', 'access_denied']);
+const tokenErrors = new Set(['invalid_grant', 'invalid_client', 'invalid_request', 'access_denied', 'unauthorized_client']);
 
 function networkDetail(error, fallback) {
   for (let cause = error; cause; cause = cause.cause) {
@@ -28,6 +28,7 @@ function networkDetail(error, fallback) {
 
 const providerLabels = {
   'openai-codex': 'Codex', openai: 'OpenAI', anthropic: 'Anthropic', openrouter: 'OpenRouter',
+  'google-ai-ultra': 'Google AI Ultra',
 };
 
 export function oauthDiagnostics(operation, language, providerId = 'openai-codex') {
@@ -44,6 +45,7 @@ export function oauthDiagnostics(operation, language, providerId = 'openai-codex
           '/oauth/token': operation === 'refresh' ? 'refresh' : 'exchange',
           '/api/accounts/oauth/token': operation === 'refresh' ? 'refresh' : 'exchange',
           '/v1/oauth/token': operation === 'refresh' ? 'refresh' : 'exchange',
+          '/token': operation === 'refresh' ? 'refresh' : 'exchange',
           '/api/v1/auth/keys': 'exchange',
         };
         stage = stageByPath[path] ?? 'request';
@@ -70,12 +72,17 @@ export function oauthDiagnostics(operation, language, providerId = 'openai-codex
       else if (message.startsWith('OpenAI authorization failed:')) details.push(words.callback);
       else if (['State mismatch', 'Missing authorization code', 'Failed to extract accountId from token', 'Device flow timed out'].includes(message)) details.push(message);
       else if (error instanceof SyntaxError || status >= 200 && status < 300) details.push(words.invalid);
+      else if (/Please sign in again\.?/i.test(message)) details.push(words.reauth);
       else if ((stage === 'exchange' || stage === 'refresh') && status >= 400) {
-        try {
-          const body = JSON.parse(message.slice(message.indexOf('): ') + 3));
-          const reason = typeof body?.error === 'string' ? body.error : body?.error?.code;
-          if (tokenErrors.has(reason)) details.push(reason);
-        } catch { /* HTML and freeform provider responses stay private. */ }
+        const googleReason = /^Google (?:token refresh|sign-in) failed:\s+\d+\s+([a-z_]+)/i.exec(message)?.[1];
+        if (tokenErrors.has(googleReason)) details.push(googleReason);
+        else {
+          try {
+            const body = JSON.parse(message.slice(message.indexOf('): ') + 3));
+            const reason = typeof body?.error === 'string' ? body.error : body?.error?.code;
+            if (tokenErrors.has(reason)) details.push(reason);
+          } catch { /* HTML and freeform provider responses stay private. */ }
+        }
       }
       const title = language === 'zh' ? `${provider} OAuth ${operation === 'refresh' ? '续期' : '登录'}失败` : `${provider} OAuth ${operation} failed`;
       return `${title} (${[words[stage], ...details].join(', ')})`;

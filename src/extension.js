@@ -58,9 +58,12 @@ function canInherit(runtime, model) {
   return true;
 }
 
-function readConfiguration() {
+function readConfiguration(runtime) {
   const dir = getAgentDir();
-  const catalog = supportedCatalog(dir, builtinProviders());
+  const builtins = builtinProviders();
+  const googleAiUltra = runtime?.defaultBuiltins?.get('google-ai-ultra');
+  if (googleAiUltra) builtins.push(googleAiUltra);
+  const catalog = supportedCatalog(dir, builtins);
   let store, loadError;
   try { store = openConfig(join(dir, 'provider-proxy.json'), id => catalog.has(id)); }
   catch (error) { loadError = error; }
@@ -226,7 +229,7 @@ function routingFor(registry, reason) {
   }
 
   const routing = {
-    ...readConfiguration(), checked, resolveRoute, guardRequest, blocked, applySessionRoute, timezone, refreshAvailability,
+    ...readConfiguration(runtime), checked, resolveRoute, guardRequest, blocked, applySessionRoute, timezone, refreshAvailability,
     replacementFor(model) {
       if (!model || !providers.managed.has(model.provider) || blocked.has(model.provider)) return;
       const current = runtime.getModel(model.provider, model.id);
@@ -237,7 +240,7 @@ function routingFor(registry, reason) {
     },
     reload() {
       // Other runners still hold this object. Replace its snapshot, not their leases.
-      Object.assign(routing, readConfiguration());
+      Object.assign(routing, readConfiguration(runtime));
       blocked.clear();
       applyBindings();
       pruneLocations();

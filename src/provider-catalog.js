@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import * as compat from '@earendil-works/pi-ai/compat';
 import { parseModelsJson } from './models-config.js';
 
-const nativeIds = new Set(['openai-codex', 'anthropic', 'openai', 'google', 'deepseek', 'openrouter', 'typesafe']);
+const nativeIds = new Set(['openai-codex', 'anthropic', 'openai', 'google', 'google-ai-ultra', 'deepseek', 'openrouter', 'typesafe']);
 const compatibleChatApis = new Set([
   'openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai',
 ]);

@@ -7,7 +7,7 @@
 ## 环境要求
 
 - Node.js 22.19.0 或更高版本。
-- Pi `^1.7.0`，已在 Pi 1.7.0、1.10.0 和 1.11.0 上验证。要在 `models.json` 中声明分类或图片模型，请使用 Pi 1.11.0 或更高版本。
+- Pi `^1.7.0`，已在 Pi 1.7.0、1.10.0、1.11.0 和 1.12.0 上验证。要在 `models.json` 中声明分类或图片模型，请使用 Pi 1.11.0 或更高版本。
 
 ## 安装与升级
 
@@ -76,9 +76,12 @@ URL 用户信息中的特殊字符应按 URL 规则编码，例如将密码中�
 - `openai`
 - `anthropic`
 - `google`
+- `google-ai-ultra`（Pi Google AI Ultra OAuth 订阅）
 - `deepseek`
 - `openrouter`
 - `typesafe`（仅内置分类模型，在包含该内置服务商的 Pi 版本中可用）
+
+`google-ai-ultra` 需要 Pi 1.11.0 或更高版本，并复用 Pi `/login` 保存的订阅凭据。
 
 在 Pi 1.11.0 及以上版本中，也可以在 `models.json` 里为这些内置 Provider 补充或覆盖下列分类和图片模型。聊天模型仍须使用该内置 Provider 原本支持的聊天协议。
 
@@ -163,6 +166,10 @@ Pi 1.11.0 及以上版本的 `models.json` 示例（混合类型与纯图片 Pro
 
 对于支持 OAuth 的其他内置 Provider，绑定路由同样应用于 Pi 进程内的登录和令牌续期。
 
+### Google AI Ultra 订阅
+
+选择 `google-ai-ultra` 可复用 Pi `/login` 保存的 Google AI Ultra 订阅凭据。模型请求、OAuth 授权码交换和令牌续期均使用该 Provider 的绑定路由；浏览器中的 Google 授权页面仍使用浏览器自己的网络设置。
+
 ## 时区跟随代理所在地
 
 **默认开启，已有配置升级后也生效。** 当前模型绑定代理时，扩展会通过该代理向 `https://ipwho.is/` 发起 HTTPS 请求。服务会看到代理出口 IP。查询请求不携带模型凭据或会话内容。查看其他服务商或代理详情时也会按需查询该代理的所在地。要在首次启动前关闭自动查询，可在 `~/.pi/agent/provider-proxy.json` 顶层设置 `"followProxyTimezone": false`。关闭后仍可在代理详情中手动刷新所在地。
@@ -233,7 +240,7 @@ npm test
 pi -e .
 ```
 
-`npm ci` 会按开发依赖安装 Pi 1.11.0（peer 兼容范围为 `^1.7.0`）。`pi -e .` 从当前目录加载扩展，无需先构建。修改后在 Pi 中执行 `/reload`。
+`npm ci` 会按开发依赖安装 Pi 1.12.0（peer 兼容范围为 `^1.7.0`）。`pi -e .` 从当前目录加载扩展，无需先构建。修改后在 Pi 中执行 `/reload`。
 
 测试使用 Node.js 内置测试运行器和本地夹具服务器，覆盖配置、菜单、代理传输、连接池、OAuth、网络跟随、Provider 注册、分类/图片模型路由以及 Pi CLI/TUI 集成。运行单个测试文件：
 
@@ -254,7 +261,7 @@ Configure separate HTTP, HTTPS, or SOCKS5 routes for each Pi model provider. For
 ### Requirements
 
 - Node.js 22.19.0 or newer.
-- Pi `^1.7.0`, tested with Pi 1.7.0, 1.10.0, and 1.11.0. Declaring classifier or image models in `models.json` requires Pi 1.11.0 or newer.
+- Pi `^1.7.0`, tested with Pi 1.7.0, 1.10.0, 1.11.0, and 1.12.0. Declaring classifier or image models in `models.json` requires Pi 1.11.0 or newer.
 
 ### Install and upgrade
 
@@ -323,9 +330,12 @@ Percent-encode special characters in URL user information; for example, encode `
 - `openai`
 - `anthropic`
 - `google`
+- `google-ai-ultra` (Pi Google AI Ultra OAuth subscription)
 - `deepseek`
 - `openrouter`
 - `typesafe` (built-in classifier provider, available on Pi versions that include it)
+
+`google-ai-ultra` requires Pi 1.11.0 or newer and reuses the subscription credentials saved by Pi `/login`.
 
 On Pi 1.11.0 and newer, you can also overlay supported `classifier` and `image` models onto these built-in providers in `models.json`; any chat entries must stay on chat protocols already supported by that built-in provider.
 
@@ -410,6 +420,10 @@ Select `openai-codex` to reuse the subscription credentials saved by Pi `/login`
 
 For other built-in providers that support OAuth, the bound route also applies to in-process login and token refresh.
 
+### Google AI Ultra subscription
+
+Select `google-ai-ultra` to reuse the Google AI Ultra subscription credentials saved by Pi `/login`. Model requests, the OAuth authorization-code exchange and token refresh all use the provider's bound route; Google's authorization page in the system browser keeps the browser's own network settings.
+
 ### Follow proxy time zone
 
 **On by default, including upgrades.** When the active model uses a proxy, the extension queries `https://ipwho.is/` through that proxy. The service sees the exit IP. The lookup excludes model credentials and session content. Viewing another provider or proxy’s details also looks up its location as needed. To disable automatic requests before first launch, set `"followProxyTimezone": false` at the top level of `~/.pi/agent/provider-proxy.json`. You can still refresh a location manually in the profile details.
@@ -480,7 +494,7 @@ npm test
 pi -e .
 ```
 
-`npm ci` installs Pi 1.11.0 from `devDependencies` (the peer range is `^1.7.0`). `pi -e .` loads the extension from the checkout; no build step is required. Run `/reload` in Pi after making changes.
+`npm ci` installs Pi 1.12.0 from `devDependencies` (the peer range is `^1.7.0`). `pi -e .` loads the extension from the checkout; no build step is required. Run `/reload` in Pi after making changes.
 
 Tests use Node's built-in test runner and local fixture servers. They cover configuration, menus, proxy transports, connection pooling, OAuth, network following, provider registration, classifier and image model routing, and Pi CLI/TUI integration. Run one test file with:
 
