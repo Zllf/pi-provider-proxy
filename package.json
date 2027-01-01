@@ -52,6 +52,6 @@
   },
   "dependencies": {
     "socks": "2.8.11",
-    "undici": "8.14.0"
+    "undici": "8.14.1"
   }
 }
